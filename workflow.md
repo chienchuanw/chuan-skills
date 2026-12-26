@@ -26,6 +26,9 @@ Skills tagged **⚡ auto** are fired automatically by the superpowers `using-sup
 | Suggest commit messages                       | `/commit-msg`                                            |
 | File a GitHub issue                           | `/gh-issue`                                              |
 | Start work on an issue                        | `/gh-dev <n>`                                            |
+| Take an issue all the way to a merged PR      | `/feature <n>`                                           |
+| Clean up changed code (no bug hunting)        | `/simplify`                                              |
+| Find bugs in a branch, range, or PR           | `/code-review high <target>`                             |
 | Open or update a PR                           | `/gh-pr`                                                 |
 | Comment, approve, or merge a PR               | `/gh-comment`                                            |
 | Autonomously review→fix→merge to dev          | `/auto-integrate`                                        |
@@ -106,12 +109,14 @@ flowchart LR
     C --> D["/commit-msg"]
     D --> E{More work?}
     E -->|yes| C
-    E -->|no| F["/gh-pr"]
-    F --> G["/requesting-<br/>code-review"]
-    G --> H[receiving-<br/>code-review ⚡]
-    H --> I["/gh-comment<br/>approve"]
-    I --> J["/gh-comment<br/>merge"]
-    J --> K["/gh-archive"]
+    E -->|no| F["/simplify"]
+    F --> G["/code-review<br/>high"]
+    G --> H{Real defects?}
+    H -->|yes, fix test-first| G
+    H -->|no| I["/gh-archive<br/>in-PR docs"]
+    I --> J["/gh-pr"]
+    J --> K["CI + /gh-fix"]
+    K --> L["/gh-comment<br/>merge"]
 ```
 
 ### Spec-Driven Chain (Idea → Done)
@@ -250,7 +255,11 @@ Open the PR, get it reviewed, respond, merge.
 | branch-report                   | `/branch-report`              | Pre-merge summary (plain-English + senior-dev) |       |
 | gh-pr                           | `/gh-pr`                      | Push branch + create/update PR                 |       |
 | requesting-code-review          | `/requesting-code-review`     | Dispatch code-reviewer subagent                |       |
-| /review                         | `/review`                     | Claude Code's built-in PR review               |       |
+| feature                         | `/feature <issue>`            | Whole arc: issue → TDD → review → PR → merge   |       |
+| simplify                        | `/simplify`                   | Built-in cleanup pass; edits code, no bug hunt |       |
+| code-review                     | `/code-review high <target>`  | Built-in bug review of a range, branch, or PR  |       |
+| security-review                 | `/security-review`            | Built-in; auth, secrets, untrusted input       |       |
+| steward                         | `/steward`                    | Built-in PR watcher; only you can start it     |       |
 | receiving-code-review           | (auto)                        | Handling review feedback with rigor            | ⚡     |
 | gh-comment                      | `/gh-comment`                 | Comment / approve / request-changes / merge    |       |
 | finishing-a-development-branch  | (chained)                     | After implementation is done                   | chain |
@@ -258,15 +267,18 @@ Open the PR, get it reviewed, respond, merge.
 
 `gh-pr` optionally invokes `readme` and `planning-with-files` before opening the PR; body includes `Closes #N` for linked auto-close. `gh-comment merge` prefers rebase and offers post-merge cleanup + issue wrap-up.
 
+`feature` runs its quality pass **before** the PR opens: `/simplify` → `/code-review high origin/<base>...HEAD` → test-first fixes → re-review (max 3 rounds), plus `/security-review` for sensitive changes. Say "bypass everything" for auto mode: it merges to `dev` on a green gate, and still waits for you on `main` and releases.
+
 `auto-integrate` is the autonomous variant of this phase: it runs `/code-review` (high effort), self-fixes, and rebase-merges to `dev` only on a hard green light (tests pass + no blocking findings), logging one revert line per merge. It has six hard guardrails — chief among them **it never touches `main`/production** (release stays a manual step) — and ships a `protect-branches.sh` script for the repo-side protections. For UI projects it also requires a visual comparison (screenshot / preview URL / Figma frame) before merging (see `ui-visual-gate`). Stop conditions (red tests, architecture decisions, protected target) hand back to you with a recommendation.
 
 **Chain**
 
 ```
+/simplify                     # clean up first
+/code-review high origin/dev...HEAD   # then review the cleaned-up code
 /branch-report                # summary to sanity-check
 /gh-pr                        # push + open PR (auto-refreshes README if enabled)
-/requesting-code-review       # subagent review
-(address feedback)            # receiving-code-review ⚡ guides response
+(address reviewer feedback)   # receiving-code-review ⚡ guides response
 /gh-comment approve
 /gh-comment merge             # rebase, close issue, delete branch
 ```
@@ -329,8 +341,9 @@ Six real workflows. Each shows arrows between skills; `⚡` steps fire automatic
 **1. Full Feature (Issue → Merge)**
 
 ```
-/gh-issue → /gh-dev → TDD ⚡ → /commit-msg → /gh-pr
-  → /gh-comment approve → /gh-comment merge → /gh-archive
+/feature 42        # one command, or step by step:
+/gh-issue → /gh-dev → TDD ⚡ → /commit-msg → /simplify → /code-review
+  → /gh-archive (in-PR docs) → /gh-pr → /gh-comment merge
 ```
 
 **2. Spec-Driven (Idea → Done)**

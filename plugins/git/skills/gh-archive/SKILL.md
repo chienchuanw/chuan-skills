@@ -14,6 +14,17 @@ description: >
 
 Capture the current state of a project at the end of a development session by orchestrating two existing skills: **readme** (for README.md) and **planning-with-files** (for project status tracking). This skill automates the documentation step you'd otherwise do manually before stepping away.
 
+## Where the changes land
+
+Documentation changes go through a PR like any other change. Pick the mode first:
+
+- **In-PR mode** — the current branch is a feature branch whose PR is not merged yet, or a calling skill asks for this mode. Update the docs on that branch and commit them there, so they merge with the code.
+  - Update only README and status files the project already has. Skip creating a docs directory or new status files.
+  - Skip a file when this branch gives it nothing new to say. No changes at all is a valid outcome.
+  - Describe the work as of this PR. Do not write that it is merged or released.
+  - Stage files by explicit path and follow the project's commit convention, with no attribution trailers.
+- **Standalone mode** — a session wrap-up, usually on the base branch after a merge. Never commit to `main`, `master`, `dev`, or `develop`. Before editing, ask the user in one sentence to confirm a docs branch and PR, following the project's own branch convention. If the user prefers no PR, leave the edits uncommitted and say so in the report.
+
 ## Workflow
 
 ### Step 1: Gather session context
@@ -24,6 +35,8 @@ Understand what happened during this session so the documentation reflects reali
 - `git branch --show-current` — current branch
 - `gh pr list --state merged --limit 5` — recently merged PRs (skip if gh CLI is unavailable)
 - `git diff --stat HEAD~10` — scope of recent changes (adjust range based on session length)
+
+In in-PR mode, use the branch's own range instead (`git log` and `git diff --stat` over `origin/<base>...HEAD`).
 
 Take note of key themes: what features were added, what bugs were fixed, what was refactored. This context informs both the README update and the status files.
 
@@ -44,7 +57,7 @@ Look for an existing documentation directory in this order:
 
 1. `docs/` exists → use it
 2. `doc/` exists → use it
-3. Neither exists → create `doc/` with `mkdir -p doc`
+3. Neither exists → create `doc/` with `mkdir -p doc` (standalone mode only; in in-PR mode, skip Step 5)
 
 Store the resolved path (e.g., `docs/` or `doc/`) as `{doc_dir}`. Every file created in Steps 5 must go inside this directory — never in the project root.
 
@@ -72,7 +85,9 @@ Skill: planning-with-files
 - Write `{doc_dir}/findings.md` (not `./findings.md`)
 - Write `{doc_dir}/progress.md` (not `./progress.md`)
 
-If these files already exist in `{doc_dir}/`, update them to reflect the current session. If they exist in the project root but not in `{doc_dir}/`, move them into `{doc_dir}/` first, then update.
+In in-PR mode, update only the ones that already exist, wherever the project keeps them, and do not move files.
+
+In standalone mode, if these files already exist in `{doc_dir}/`, update them to reflect the current session. If they exist in the project root but not in `{doc_dir}/`, move them into `{doc_dir}/` first, then update.
 
 ### Step 6: Report what was captured
 
@@ -81,3 +96,4 @@ Provide a brief summary:
 - Whether README.md was created or updated, and what changed
 - Which status files were created or updated in the documentation directory
 - Key highlights from the session that were documented
+- Where the changes are: the commit on the feature branch, the docs PR, or uncommitted edits
