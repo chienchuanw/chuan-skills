@@ -18,7 +18,7 @@ In auto mode: use the base branch the caller passed (or the detected one) withou
 
 When the PR already exists in auto mode, do not rebuild its body from the template (Step 9f). Someone may have edited it by hand. Keep the existing text, and add or replace only the sections this run owns.
 
-**Draft.** If the user or caller asks for a draft, add `--draft` to `gh pr create` in Step 9e.
+**Draft.** If the user or caller asks for a draft, add `--draft` to `gh pr create` in Step 9e. If the PR already exists, run `gh pr ready <N> --undo` as well as updating it. Some GitHub plans do not support drafts on private repos. If GitHub refuses, report it and stop; never fall back to a ready PR.
 
 **Work already done by the caller.** If the caller says the pre-flight or the docs updates are done, skip them (docs are Steps 5-7). If it passes extra PR sections (e.g. `## Understanding`, `## Review`), append them after the template's sections and do not repeat their content elsewhere.
 

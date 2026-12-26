@@ -121,7 +121,7 @@ A **blocking** finding is a real defect introduced by this change: wrong behavio
 
 **Re-review.** If you committed any fix, start the next round over the new commits only: `high <last-reviewed-sha>..HEAD`. The loop ends when a round produces nothing to fix. Record that HEAD as `REVIEWED_SHA`.
 
-**Round cap.** The cap counts rounds within one pass; a later step that sends new code back here starts a new pass. If round 3 still reports a blocking finding, stop the orchestration. Report the remaining findings and offer to open a draft PR or continue. If the user picks the draft, tell `gh-pr` to create it as a **draft**. Do not open a ready PR or merge.
+**Round cap.** The cap counts rounds within one pass; a later step that sends new code back here starts a new pass. If round 3 still reports a blocking finding, stop the orchestration. Report the remaining findings and offer to open a draft PR or continue. If the user picks the draft, tell `gh-pr` to make the PR a **draft**, whether or not it already exists. Do not open a ready PR or merge. Once a later pass clears the blocking findings, run `gh pr ready <PR_NUMBER>`.
 
 ### 5c. Security review (conditional)
 
@@ -166,10 +166,13 @@ Capture the PR number as `PR_NUMBER`.
 
 ## Step 8 — CI and reviewer feedback
 
-**CI.** Run `gh pr checks <PR_NUMBER> --watch` in the background, since it can outlast a foreground command.
+**Mergeable first.** Check `gh pr view <PR_NUMBER> --json mergeable`. If it is `CONFLICTING`, go to the conflict recovery in Step 9: GitHub does not run `pull_request` workflows on a conflicted PR, so waiting for CI is pointless.
 
-- **Green** → continue.
-- **"No checks reported"** → this is also what GitHub says in the first moments after a push. Retry for about two minutes. If there is still nothing, read `.github/workflows/`: when no workflow applies to this PR's base and paths, the PR has no CI; note it once and continue. When one should have run, stop and report.
+**CI.** Know what to expect before trusting a result. The expected checks are the ones that ran on the last few PRs merged into `BASE_BRANCH` (`gh pr list --state merged --base <BASE_BRANCH> --limit 3`, then `gh pr checks` on each). If there are no such PRs, use the repo's CI config instead. Then run `gh pr checks <PR_NUMBER> --watch` in the background, since it can outlast a foreground command.
+
+- **Every expected check present and green** → continue.
+- **Some or all expected checks missing** → checks register at different times after a push, so a partial green list is not green. Keep polling for up to 10 minutes. After that, a check may be absent only if you can point to the path or branch filter that excludes this PR. Otherwise stop and report.
+- **Nothing expected and nothing reported** after two minutes → the PR has no CI. Note it once and continue.
 - **Red because of this change** → fix it, then push. A behavior bug gets a regression test first; a lint, type, or config failure does not need one. After 3 failed fix attempts, stop and report.
 - **Red for an unrelated reason** (e.g. a new advisory in an untouched dependency) → do not fold the fix into this PR. Report it and propose a separate issue.
 
@@ -182,9 +185,9 @@ Capture the PR number as `PR_NUMBER`.
 **Gate — every item, checked now rather than from memory:**
 
 1. The PR's head is the commit you have locally: `gh pr view <PR_NUMBER> --json headRefOid` equals `git rev-parse HEAD`. Record it as `HEAD_SHA`. If they differ, push your commits or review the ones someone else pushed, then restart the gate
-2. `gh pr checks <PR_NUMBER>` is green for `HEAD_SHA`, or Step 8 established that this PR has no CI and the local pre-flight passed on `HEAD_SHA`
+2. Every check Step 8 expects is green for `HEAD_SHA`, or Step 8 established that this PR has no CI and the local pre-flight passed on `HEAD_SHA`
 3. All code commits up to `HEAD_SHA` have been reviewed, with no blocking finding left. Only docs commits may follow `REVIEWED_SHA`
-4. All reviewer feedback has been answered, and nobody is still expected to review: `gh pr view <PR_NUMBER> --json reviewRequests,reviewDecision` shows no pending request, and the decision is neither `CHANGES_REQUESTED` nor `REVIEW_REQUIRED`
+4. All reviewer feedback has been answered, and nobody is still expected to review: `gh pr view <PR_NUMBER> --json reviewRequests,reviewDecision` shows no pending request, and the decision is neither `CHANGES_REQUESTED` nor `REVIEW_REQUIRED`. Answering feedback does not clear `CHANGES_REQUESTED`: ask that reviewer to review again. If it still stands, even from a bot whose items are all fixed, report that and wait for the user
 5. UI work carries its visual comparison
 6. The PR contains only commits that belong to this issue
 
@@ -193,10 +196,18 @@ Capture the PR number as `PR_NUMBER`.
 - **`dev` / `develop`, auto mode, gate fully green** → merge without asking.
 - **Anything else** → show the commit list, the merge target, and the gate results, then **stop and wait** for an explicit "merge it" / "ship it" / "合併". This always applies to `main`, `master`, `production`, and `release/*`, even in auto mode.
 
-**Stacked PRs.** Check `gh pr list --base issues/<N>`. If another PR is based on this branch, retarget it first (`gh pr edit <other> --base <BASE_BRANCH>`). Otherwise deleting this branch closes that PR, possibly for good. A rebase-merge gives this branch's commits new SHAs, so the other PR still lists the old copies afterwards. Tell the user it needs `git rebase --onto origin/<BASE_BRANCH> <HEAD_SHA>` and a `--force-with-lease` push, and do that only with their OK.
+**Stacked PRs.** Check `gh pr list --base issues/<N>`. If another PR is based on this branch, retarget it first (`gh pr edit <other> --base <BASE_BRANCH>`). Otherwise deleting this branch closes that PR, possibly for good.
 
 ```bash
 gh pr merge <PR_NUMBER> --rebase --delete-branch --match-head-commit <HEAD_SHA>
+```
+
+**After merging under a stacked PR:** the rebase-merge gave this branch's commits new SHAs, so the stacked PR still lists the old copies. Tell the user, and only with their OK rewrite that branch, naming it explicitly:
+
+```bash
+git fetch origin
+git rebase --onto origin/<BASE_BRANCH> <HEAD_SHA> <stacked-branch>
+git push --force-with-lease origin <stacked-branch>
 ```
 
 **If the merge reports conflicts:**
