@@ -26,7 +26,7 @@ Local plugins are organized into **domain bundles** -- each plugin groups the sk
 
 | Plugin | Source | Skills | Description |
 |--------|--------|--------|-------------|
-| `dev` | local | `feature`, `health-audit` | Development lifecycle: end-to-end feature delivery (issue → branch → TDD → PR → review-fix → archive) and five-dimension codebase health audits |
+| `dev` | local | `feature`, `health-audit` | Development lifecycle: end-to-end feature delivery (issue → branch → TDD → simplify → code review → PR → merge) and five-dimension codebase health audits |
 | `git` | local | `commit-msg`, `branch-report`, `pre-push-test`, `gh-issue`, `gh-dev`, `gh-pr`, `gh-comment`, `gh-fix`, `gh-archive` | Git & GitHub workflow: commit messages, branch reports, a test-before-push hook, plus the full `gh` suite for issues, branches, PRs, comments, and review feedback |
 | `docs` | local | `readme`, `seo-meta` | Documentation & content: write/improve a README, and generate SEO frontmatter for markdown articles |
 | `skill-optimize` | local | `gotcha-capture`, `skill-benchmark` | Skill-authoring meta-tools: document pitfalls into a skill, and score/improve skill quality |
@@ -76,7 +76,7 @@ Installing a bundle makes all of its skills available as slash commands.
 Once a bundle is installed, invoke any of its skills as a slash command inside Claude Code.
 
 **`dev`**
-- `/feature` -- End-to-end feature delivery: issue → branch → design → strict TDD → PR → review-fix → archive, with approval checkpoints.
+- `/feature` -- End-to-end feature delivery: issue → branch → design → strict TDD → simplify → code review → docs → PR → merge, with approval checkpoints. Cleanup and review use Claude Code's built-in `/simplify` and `/code-review`, before the PR opens.
 - `/health-audit` -- Five-dimension codebase audit (security, architecture, doc drift, dead code, test gaps) producing a ranked report, filed issues, and approved auto-fix PRs.
 
 **`git`**
