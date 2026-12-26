@@ -36,7 +36,7 @@ Understand what happened during this session so the documentation reflects reali
 - `gh pr list --state merged --limit 5` — recently merged PRs (skip if gh CLI is unavailable)
 - `git diff --stat HEAD~10` — scope of recent changes (adjust range based on session length)
 
-In in-PR mode, use the branch's own range instead (`git log` and `git diff --stat` over `origin/<base>...HEAD`).
+In in-PR mode, use the branch's own range instead (`git log origin/<base>..HEAD` and `git diff --stat origin/<base>...HEAD`; three dots in `git log` would also list other people's commits on the base).
 
 Take note of key themes: what features were added, what bugs were fixed, what was refactored. This context informs both the README update and the status files.
 
@@ -63,7 +63,9 @@ Store the resolved path (e.g., `docs/` or `doc/`) as `{doc_dir}`. Every file cre
 
 ### Step 4: Update README.md
 
-Invoke the **readme** skill to update or create the project's README.md.
+**In-PR mode:** do not invoke the readme skill, which may restructure the whole file. If a README exists, edit only the passages this branch makes wrong or incomplete. If none exists, skip this step.
+
+**Standalone mode:** invoke the **readme** skill to update or create the project's README.md.
 
 ```
 Skill: readme
@@ -73,7 +75,9 @@ The readme skill handles its own detection of project structure, metadata, and c
 
 ### Step 5: Update project status files
 
-Invoke the **planning-with-files** skill to capture current project status.
+**In-PR mode:** edit the existing status files directly, adding only this branch's work.
+
+**Standalone mode:** invoke the **planning-with-files** skill to capture current project status.
 
 ```
 Skill: planning-with-files

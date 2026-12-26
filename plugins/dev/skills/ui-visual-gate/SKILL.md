@@ -36,6 +36,9 @@ For a UI project, **do not start implementation** until the look is settled and 
 Get the user's explicit aesthetic OK on that artifact first. Only then write code. If neither exists, stop and help
 produce one (see Figma flow below) rather than coding blind.
 
+**Auto mode.** If the user themselves granted a checkpoint bypass for this work (see `feature`), still produce the artifact and show
+it, but do not wait for the OK. The artifact is never skipped.
+
 ## Figma is the source of truth
 
 Don't reimplement Figma integration — reuse the installed figma skills. The direction of truth is Figma → code, then

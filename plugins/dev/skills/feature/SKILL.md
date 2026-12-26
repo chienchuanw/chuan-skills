@@ -22,7 +22,7 @@ The user invokes `/feature <arg>`. Inspect `<arg>`:
 
 - **Numeric (e.g. `42`, `#42`, full URL ending in `/issues/42`)** → existing issue path. Set `ISSUE_NUMBER` and skip Step 1.
 - **Free-form text (e.g. `add RSS feed`, `support locale auto-detection`)** → new issue path. Pass the text to Step 1.
-- **Several issues** → run Steps 2–10 for one issue at a time, merging each before branching the next. If a merge is waiting on the user, ask whether to stack the next branch or wait.
+- **Several issues** → run Steps 2–10 for one issue at a time, merging each before branching the next. If a merge is waiting on the user, wait; do not start the next issue on a base that lacks this one.
 - **No arg** → ask the user whether they want to start from an existing issue or describe new work.
 
 ## Checkpoints and auto mode
@@ -59,7 +59,7 @@ This skill replaces the rest of `gh-dev`: implementation is Step 4 and the simpl
 
 ## Step 3 — Design proposal **[CHECKPOINT 1]**
 
-**UI work first.** Apply the `ui-visual-gate` skill's detection. If it is UI work, its Gate 1 artifact (Figma frame or preview page) must exist before any implementation code. Auto mode waives waiting for sign-off, not producing the artifact.
+**UI work first.** Apply the `ui-visual-gate` skill's detection. If it is UI work, its Gate 1 artifact (Figma frame or preview page) must exist before any implementation code. Auto mode waives waiting for sign-off, not producing the artifact: show it, then continue.
 
 **Already-approved spec.** If the user approved a design or spec for this work (in this conversation, or a committed spec they point to), do not ask again. State in a few lines how the spec maps to this issue, raise only what it leaves open, and continue.
 
@@ -84,7 +84,7 @@ Invoke the `superpowers:test-driven-development` skill and follow it verbatim. R
 - Write the minimum code to make it pass
 - Run the full suite; confirm green
 - Refactor with tests still green
-- Commit each coherent unit of work, using the `commit-msg` skill for messages
+- Commit each coherent unit of work, following `gh-dev` Step 7 (check for files that should be ignored, stage by explicit path, match the project's convention). Write the message directly; `commit-msg` asks the user to pick an option every time
 
 Finish with everything committed and the suite green.
 
@@ -121,7 +121,7 @@ A **blocking** finding is a real defect introduced by this change: wrong behavio
 
 **Re-review.** If you committed any fix, start the next round over the new commits only: `high <last-reviewed-sha>..HEAD`. The loop ends when a round produces nothing to fix. Record that HEAD as `REVIEWED_SHA`.
 
-**Round cap.** The cap counts rounds within one pass; a later step that sends new code back here starts a new pass. If round 3 still reports a blocking finding, stop the orchestration. Report the remaining findings and offer to open a draft PR or continue. Do not open a ready PR or merge.
+**Round cap.** The cap counts rounds within one pass; a later step that sends new code back here starts a new pass. If round 3 still reports a blocking finding, stop the orchestration. Report the remaining findings and offer to open a draft PR or continue. If the user picks the draft, tell `gh-pr` to create it as a **draft**. Do not open a ready PR or merge.
 
 ### 5c. Security review (conditional)
 
@@ -140,7 +140,7 @@ If a built-in skill is unavailable, report that. For `code-review` only, substit
 `code-review` finds defects; it does not check that the issue was delivered. Do that here, against evidence:
 
 1. **Pre-flight.** Detect the project's test / typecheck / lint / build commands (`package.json`, `Makefile`, `pyproject.toml`, `Cargo.toml`, CLAUDE.md) and run them on the current HEAD. Do *not* assume `npm run build`. Any failure returns to Step 4.
-2. **Acceptance criteria.** List each criterion from the issue with the evidence that meets it: a passing test, command output, or what you observed in 5d. A criterion without evidence is unmet, however complete the work looks. Unmet criteria return to Step 4.
+2. **Acceptance criteria.** List each criterion from the issue with the evidence that meets it: a passing test, command output, or what you observed in 5d. A criterion without evidence is unmet, however complete the work looks. Unmet criteria return to Step 4. When a criterion rests on judgment (e.g. "the message explains how to recover"), quote the actual output next to it, and mark it in the PR's test plan as judged rather than proven.
 
 New code written after `REVIEWED_SHA` needs another 5b round over those commits.
 
@@ -168,33 +168,35 @@ Capture the PR number as `PR_NUMBER`.
 
 **CI.** Run `gh pr checks <PR_NUMBER> --watch` in the background, since it can outlast a foreground command.
 
-- **Green** → continue. **No checks configured** → note it once and continue.
+- **Green** → continue.
+- **"No checks reported"** → this is also what GitHub says in the first moments after a push. Retry for about two minutes. If there is still nothing, read `.github/workflows/`: when no workflow applies to this PR's base and paths, the PR has no CI; note it once and continue. When one should have run, stop and report.
 - **Red because of this change** → fix it, then push. A behavior bug gets a regression test first; a lint, type, or config failure does not need one. After 3 failed fix attempts, stop and report.
 - **Red for an unrelated reason** (e.g. a new advisory in an untouched dependency) → do not fold the fix into this PR. Report it and propose a separate issue.
 
 **Reviewers.** Check for feedback from people or bots: review threads, review summaries, and PR comments. If there is any, invoke the `gh-fix` skill on `PR_NUMBER`. If a human review was requested and is still pending, tell the user. They can type `/steward` to have the PR watched; Claude cannot start it.
 
-Code pushed in this step needs a 5b round over the new commits. Update `REVIEWED_SHA`.
+**Order for any code change in this step:** commit, run the tests, run a 5b round over the new commits, *then* push, so that CI runs on code that has already been reviewed. `gh-fix` pushes by itself; run the round right after it and push any further fixes. Update `REVIEWED_SHA`, then return to the start of this step.
 
 ## Step 9 — Merge **[CHECKPOINT 2]**
 
 **Gate — every item, checked now rather than from memory:**
 
-1. `gh pr checks <PR_NUMBER>` is green, or the repo has no checks and the local pre-flight passed on this HEAD
-2. All code commits up to HEAD have been reviewed, with no blocking finding left. Only docs commits may follow `REVIEWED_SHA`
-3. All reviewer feedback has been answered, and no human review is at "changes requested"
-4. UI work carries its visual comparison
-5. The PR contains only commits that belong to this issue
+1. The PR's head is the commit you have locally: `gh pr view <PR_NUMBER> --json headRefOid` equals `git rev-parse HEAD`. Record it as `HEAD_SHA`. If they differ, push your commits or review the ones someone else pushed, then restart the gate
+2. `gh pr checks <PR_NUMBER>` is green for `HEAD_SHA`, or Step 8 established that this PR has no CI and the local pre-flight passed on `HEAD_SHA`
+3. All code commits up to `HEAD_SHA` have been reviewed, with no blocking finding left. Only docs commits may follow `REVIEWED_SHA`
+4. All reviewer feedback has been answered, and nobody is still expected to review: `gh pr view <PR_NUMBER> --json reviewRequests,reviewDecision` shows no pending request, and the decision is neither `CHANGES_REQUESTED` nor `REVIEW_REQUIRED`
+5. UI work carries its visual comparison
+6. The PR contains only commits that belong to this issue
 
 **Who decides.** Read the target with `gh pr view <PR_NUMBER> --json baseRefName`:
 
 - **`dev` / `develop`, auto mode, gate fully green** → merge without asking.
 - **Anything else** → show the commit list, the merge target, and the gate results, then **stop and wait** for an explicit "merge it" / "ship it" / "合併". This always applies to `main`, `master`, `production`, and `release/*`, even in auto mode.
 
-**Stacked PRs.** Check `gh pr list --base issues/<N>`. If another PR is based on this branch, retarget it first (`gh pr edit <other> --base <BASE_BRANCH>`). Otherwise deleting this branch closes that PR, possibly for good.
+**Stacked PRs.** Check `gh pr list --base issues/<N>`. If another PR is based on this branch, retarget it first (`gh pr edit <other> --base <BASE_BRANCH>`). Otherwise deleting this branch closes that PR, possibly for good. A rebase-merge gives this branch's commits new SHAs, so the other PR still lists the old copies afterwards. Tell the user it needs `git rebase --onto origin/<BASE_BRANCH> <HEAD_SHA>` and a `--force-with-lease` push, and do that only with their OK.
 
 ```bash
-gh pr merge <PR_NUMBER> --rebase --delete-branch
+gh pr merge <PR_NUMBER> --rebase --delete-branch --match-head-commit <HEAD_SHA>
 ```
 
 **If the merge reports conflicts:**
