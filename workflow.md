@@ -275,7 +275,7 @@ Open the PR, get it reviewed, respond, merge.
 
 ```
 /simplify                     # clean up first
-/commit-msg                   # commit it; the review range skips uncommitted edits
+/commit-msg                   # stage and commit it; the review range skips uncommitted edits
 /code-review high origin/dev...HEAD   # then review the cleaned-up code
 /branch-report                # summary to sanity-check
 /gh-pr                        # push + open PR (auto-refreshes README if enabled)
