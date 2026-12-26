@@ -107,7 +107,7 @@ Invoke the built-in `simplify` skill, telling it to look only at `$RANGE`. It ap
 
 ### 5b. Code review → fix loop (max 3 rounds)
 
-**Review.** Invoke the built-in `code-review` skill with `high --include-nits $RANGE`, substituting the real range. Always give the effort level; without one it reuses whatever was typed last. `--include-nits` matters because a broken CLAUDE.md rule can be graded as a nit and left out; for other nits, fix the cheap ones and reject the rest. It usually runs in the background with its own fresh context, so no wrapper subagent is needed. Wait for its result, and do not edit files while it runs.
+**Review.** Invoke the built-in `code-review` skill with `high --include-nits $RANGE`, substituting the real range. Always give the effort level; without one it reuses whatever was typed last. `--include-nits` matters because a broken CLAUDE.md rule can be graded as a nit and left out; for other nits, fix the cheap ones and defer the rest. It usually runs in the background with its own fresh context, so no wrapper subagent is needed. Wait for its result, and do not edit files while it runs.
 
 Do not pass `--fix`: it would apply changes without a failing test. Do not pass `--comment`: there is no PR yet.
 
@@ -115,13 +115,13 @@ Do not pass `--fix`: it would apply changes without a failing test. Do not pass 
 
 - **Fix** — a real defect in this change. For wrong behavior, write a failing test that reproduces it, then fix it. Commit.
 - **Reject** — not a real problem. Record the reason in one line.
-- **Defer** — real, but pre-existing or outside this issue. Record it for the final report.
+- **Defer** — real, but pre-existing, outside this issue, or a nit not worth fixing now. Record it for the final report.
 
 A **blocking** finding is a real defect introduced by this change: wrong behavior, data loss, a security hole, or a broken project rule. Blocking findings can only be fixed, never deferred. If the fix needs a redesign beyond the approved approach, stop and ask.
 
 **Re-review.** If you committed any fix, start the next round over the new commits only: `high --include-nits <last-reviewed-sha>..HEAD`. The exception is a round that returned 10 or more findings: its list may have been cut off, so review the whole `$RANGE` again. The loop ends when a round produces nothing to fix. Record that HEAD as `REVIEWED_SHA`.
 
-**Round cap.** The cap counts rounds within one pass; a later step that sends new code back here starts a new pass. If round 3 still reports a blocking finding, stop the orchestration. Report the remaining findings and let the user decide what happens next. Do not open a PR or merge; if a PR is already open, leave it open and say so.
+**Round cap.** In round 3, defer anything that is not blocking instead of fixing it, so the loop can end on reviewed code. The cap counts rounds within one pass; a later step that sends new code back here starts a new pass. If round 3 still reports a blocking finding, stop the orchestration. Report the remaining findings and let the user decide what happens next. Do not open a PR or merge; if a PR is already open, leave it open and say so.
 
 ### 5c. Security review (conditional)
 
@@ -189,9 +189,20 @@ If the config runs nothing on this PR, it has no CI: note it once and continue. 
 1. The PR's head is the commit you have locally: `gh pr view <PR_NUMBER> --json headRefOid` equals `git rev-parse HEAD`. Record it as `HEAD_SHA`. If they differ, push your commits or review the ones someone else pushed, then restart the gate
 2. CI is green for `HEAD_SHA` by Step 8's definition, or the PR has no CI and the local pre-flight passed on `HEAD_SHA`
 3. All code commits up to `HEAD_SHA` have been reviewed, including a security review if any of them meets the 5c list, with no blocking finding left. Only docs commits may follow `REVIEWED_SHA`
-4. All reviewer feedback has been answered, and nobody is still expected to review: `gh pr view <PR_NUMBER> --json reviewRequests,reviewDecision,latestReviews` shows no pending request, no decision of `CHANGES_REQUESTED` or `REVIEW_REQUIRED`, and no entry in `latestReviews` whose state is `CHANGES_REQUESTED` (the decision can be empty when the branch does not require reviews). Answering feedback does not clear `CHANGES_REQUESTED`: ask that reviewer to review again. If it still stands, even from a bot whose items are all fixed, report that and wait for the user
+4. All reviewer feedback has been answered, and nobody is still expected to review: `gh pr view <PR_NUMBER> --json reviewRequests,reviewDecision` shows no pending request and no decision of `CHANGES_REQUESTED` or `REVIEW_REQUIRED`, and the query below returns no `CHANGES_REQUESTED`. The query is needed because the decision may be empty when the branch does not require reviews, and `latestReviews` hides a change request once its author leaves a later comment. Answering feedback does not clear `CHANGES_REQUESTED`: ask that reviewer to review again. If it still stands, even from a bot whose items are all fixed, report that and wait for the user
 5. UI work carries its visual comparison
 6. The PR contains only commits that belong to this issue
+
+```bash
+gh api graphql -F owner=<OWNER> -F repo=<REPO> -F pr=<PR_NUMBER> -f query='
+  query($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr) {
+        latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
+      }
+    }
+  }'
+```
 
 **Who decides.** Read the target with `gh pr view <PR_NUMBER> --json baseRefName`:
 
