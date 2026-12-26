@@ -18,12 +18,15 @@ Capture the current state of a project at the end of a development session by or
 
 Documentation changes go through a PR like any other change. Pick the mode first:
 
-- **In-PR mode** — the current branch is a feature branch whose PR is not merged yet, or a calling skill asks for this mode. Update the docs on that branch and commit them there, so they merge with the code.
-  - Update only README and status files the project already has. Skip creating a docs directory or new status files.
+- **In-PR mode** — only when a calling skill (such as `feature`) or the user asks for it. Update the docs on the feature branch and commit them there, so they merge with the code. If the branch already has an open PR and the caller will not push, offer to push; until then, report the commit as local only.
+  - Update only docs the project already has: the README, status files, and any `docs/` page this branch makes wrong. Skip creating a docs directory or new files.
   - Skip a file when this branch gives it nothing new to say. No changes at all is a valid outcome.
   - Describe the work as of this PR. Do not write that it is merged or released.
   - Stage files by explicit path and follow the project's commit convention, with no attribution trailers.
-- **Standalone mode** — a session wrap-up, usually on the base branch after a merge. Never commit to `main`, `master`, `dev`, or `develop`. Before editing, ask the user in one sentence to confirm a docs branch and PR, following the project's own branch convention. If the user prefers no PR, leave the edits uncommitted and say so in the report.
+- **Standalone mode** — everything else: a session wrap-up, usually on the base branch after a merge. Never commit to `main`, `master`, `dev`, or `develop`. Before editing, ask the user one question about where the snapshot goes:
+  - on a base branch: a docs branch and PR, following the project's own branch convention
+  - on an unmerged feature branch: this branch, or its own docs branch and PR. If it goes on this branch and a PR is already open, offer to push the commit; until it is pushed, report it as local only
+  - if the user wants neither, leave the edits uncommitted and say so in the report
 
 ## Workflow
 
@@ -57,7 +60,7 @@ Look for an existing documentation directory in this order:
 
 1. `docs/` exists → use it
 2. `doc/` exists → use it
-3. Neither exists → create `doc/` with `mkdir -p doc` (standalone mode only; in in-PR mode, skip Step 5)
+3. Neither exists → create `doc/` with `mkdir -p doc` (standalone mode only)
 
 Store the resolved path (e.g., `docs/` or `doc/`) as `{doc_dir}`. Every file created in Steps 5 must go inside this directory — never in the project root.
 
@@ -75,7 +78,7 @@ The readme skill handles its own detection of project structure, metadata, and c
 
 ### Step 5: Update project status files
 
-**In-PR mode:** edit the existing status files directly, adding only this branch's work.
+**In-PR mode:** edit the existing status files directly, adding only this branch's work. They may be in the project root rather than `{doc_dir}/`; if there are none, do not create them. Either way, also check the project's other `docs/` pages for anything this branch makes wrong (APIs, configuration, workflows) and correct those passages.
 
 **Standalone mode:** invoke the **planning-with-files** skill to capture current project status.
 

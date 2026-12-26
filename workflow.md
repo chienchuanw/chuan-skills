@@ -110,7 +110,7 @@ flowchart LR
     D --> E{More work?}
     E -->|yes| C
     E -->|no| F["/simplify"]
-    F --> G["/code-review<br/>high"]
+    F -->|commit| G["/code-review<br/>high"]
     G --> H{Real defects?}
     H -->|yes, fix test-first| G
     H -->|no| I["/gh-archive<br/>in-PR docs"]
@@ -275,6 +275,7 @@ Open the PR, get it reviewed, respond, merge.
 
 ```
 /simplify                     # clean up first
+/commit-msg                   # commit it; the review range skips uncommitted edits
 /code-review high origin/dev...HEAD   # then review the cleaned-up code
 /branch-report                # summary to sanity-check
 /gh-pr                        # push + open PR (auto-refreshes README if enabled)
@@ -342,7 +343,7 @@ Six real workflows. Each shows arrows between skills; `⚡` steps fire automatic
 
 ```
 /feature 42        # one command, or step by step:
-/gh-issue → /gh-dev → TDD ⚡ → /commit-msg → /simplify → /code-review
+/gh-issue → /gh-dev → TDD ⚡ → /commit-msg → /simplify → /commit-msg → /code-review
   → /gh-archive (in-PR docs) → /gh-pr → /gh-comment merge
 ```
 
