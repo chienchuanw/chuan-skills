@@ -9,20 +9,19 @@ Prints nothing when everything was reviewed.
 
 import json
 import os
-import re
 import sys
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves it out
+
+from scan import visible  # noqa: E402
 
 PAGEABLE = {"oversized", "long-lines"}  # a reviewer can still read these in full, piece by piece
 
 
-def key(path):
-    """One spelling per file: scan.py writes invisible characters as <U+200B>, `find` does not."""
-    return os.path.normpath(re.sub(r"<U\+([0-9A-F]{4,6})>", lambda m: chr(int(m[1], 16)), path))
-
-
 def read_paths(path):
     with open(path, encoding="utf-8") as f:
-        return {key(line.rstrip("\r\n")) for line in f if line.strip()}
+        return {os.path.normpath(line.rstrip("\r\n")) for line in f if line.strip()}
 
 
 def main():
@@ -30,13 +29,16 @@ def main():
         sys.exit(__doc__)
     with open(sys.argv[1], encoding="utf-8") as f:
         unreviewable = json.load(f)["unreviewable"]
-    must, reviewed = read_paths(sys.argv[2]), read_paths(sys.argv[3])
+    # scan.py writes invisible characters as <U+200B> and `find` does not, so compare that spelling.
+    must = Counter(map(visible, read_paths(sys.argv[2])))
     if not must:
         print("coverage.py: the must-review list is empty", file=sys.stderr)
         sys.exit(2)
-    unreadable = {key(entry["path"]) for entry in unreviewable if entry["reason"] not in PAGEABLE}
-    for path in sorted(must - (reviewed - unreadable)):
-        print("".join(c if c.isprintable() else f"<U+{ord(c):04X}>" for c in path))
+    reviewed = set(map(visible, read_paths(sys.argv[3])))
+    unreadable = {entry["path"] for entry in unreviewable if entry["reason"] not in PAGEABLE}
+    ambiguous = {path for path, names in must.items() if names > 1}  # two files shown the same way
+    for path in sorted(must.keys() - (reviewed - unreadable - ambiguous)):
+        print(path)
 
 
 if __name__ == "__main__":

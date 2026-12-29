@@ -13,6 +13,9 @@ die() { echo "fetch.sh: $1" >&2; exit 2; }
 [ $# -ge 2 ] || die "usage: fetch.sh <url> <new-directory> [commit]"
 url=$1 dest=$2 commit=${3-HEAD}
 
+LC_ALL=C
+# The URL may come from another repository, so allow no shell or terminal syntax in it.
+case $url in *[!A-Za-z0-9._~/:@%+-]*) die "unexpected characters in the URL" ;; esac
 case $url in https://* | git@*) ;; *) die "only https:// and git@ URLs are accepted: $url" ;; esac
 case $commit in "" | -*) die "not a commit: '$commit'" ;; esac
 [ ! -e "$dest" ] || die "already exists: $dest"

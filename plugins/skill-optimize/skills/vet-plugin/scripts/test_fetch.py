@@ -79,6 +79,10 @@ class Fetch(unittest.TestCase):
             self.assertEqual(done.returncode, 2, url)
             self.assertFalse(os.path.exists(self.dest))
 
+    def test_refuses_shell_syntax_in_a_url(self):
+        for tail in ("r$(id).git", "`id`", "r;id", "a b", "r\n"):
+            self.assertIn("characters", self.fetch("https://github.com/o/" + tail, self.dest).stderr, tail)
+
     def test_refuses_an_option_as_commit(self):
         self.assertEqual(self.fetch(URL, self.dest, "--upload-pack=id").returncode, 2)
 
