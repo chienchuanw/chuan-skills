@@ -33,7 +33,6 @@ Local plugins are organized into **domain bundles** -- each plugin groups the sk
 | `gma2` | local | `connect`, `presets`, `setlist`, `cuelist`, `bpm` | grandMA2 lighting console (via the gma2 MCP server): connect/verify the desk, build Gobo/Color/Beam/Focus presets from fixture XML, build a per-song set-list system from a rundown, import a song's cue-list CSV into its sequence, and detect audio BPM into song macros |
 | `skill-creator` | external | -- | Create, test, evaluate, and iteratively improve Claude Code skills |
 | `superpowers` | external | -- | Advanced skills for brainstorming, planning, debugging, TDD, code review, and parallel agents |
-| `graphify` | external | -- | Converts code, docs, PDFs, and images into queryable knowledge graphs |
 | `mempalace` | external | -- | Mine projects and conversations into a searchable memory palace with semantic search |
 | `planning-with-files` | external | -- | Manus-style file-based planning to organize and track progress on complex tasks |
 
@@ -65,7 +64,6 @@ Then install any plugin you want:
 /plugin install docs@chuan-skills
 /plugin install skill-optimize@chuan-skills
 /plugin install skill-creator@chuan-skills
-/plugin install graphify@chuan-skills
 /plugin install mempalace@chuan-skills
 ```
 
