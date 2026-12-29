@@ -42,9 +42,18 @@ class Coverage(unittest.TestCase):
     def test_invisible_characters_in_a_name_do_not_break_the_match(self):
         name = "a\u200bb.wasm"
         self.assertEqual(self.missing([name], [name], [("a<U+200B>b.wasm", "binary")]), ["a<U+200B>b.wasm"])
+        self.assertEqual(self.missing([name], ["a<U+200B>b.wasm"]), [])
 
     def test_names_that_differ_by_a_space_are_different_files(self):
         self.assertEqual(self.missing(["a.sh", "a.sh "], ["a.sh"]), ["a.sh "])
+
+    def test_a_name_that_spells_out_a_character_is_a_different_file(self):
+        names = ["run.sh", "run<U+002E>sh", "run<U+FFFFFF>sh"]
+        self.assertEqual(self.missing(names, ["run.sh"]), names[1:])
+
+    def test_two_names_that_are_shown_alike_need_a_closer_look(self):
+        names = ["a\u200bb.sh", "a<U+200B>b.sh"]
+        self.assertEqual(self.missing(names, names[:1]), ["a<U+200B>b.sh"])
 
     def test_empty_must_review_list_is_an_error(self):
         self.assertEqual(self.run_cli(["", " "], []).returncode, 2)

@@ -109,6 +109,9 @@ The user can accept a REVIEW. For a BLOCK the skill does not write the entry.
 - The reviewer can still be misled by text it reads. It has no shell or network tools, its report is
   treated as data, and the inventory does not depend on it.
 - `Read` is not confined to the clone, so the reviewer is told to stay inside it.
+- URLs, paths and file names from the plugin are attacker-controlled too. They reach the shell only through
+  files (`"$(cat "$WORK/root.txt")"`), never as command text, where `$(...)` in a name would run (added after
+  the security review). This is a rule for Claude, not something a script can enforce.
 
 ## Files
 

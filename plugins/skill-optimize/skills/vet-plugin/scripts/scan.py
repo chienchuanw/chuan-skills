@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 import unicodedata
 from collections import Counter
 
@@ -130,9 +131,13 @@ DYNAMIC_CODE = re.compile(
 BASE64_LINE = re.compile(r"[\s\"'`]{0,99}[A-Za-z0-9+/]{60,200}={0,2}[\s\"'`+,;)]{0,99}")
 
 # --- Markdown only: commands Claude Code runs or pre-approves when the file is used --------------
-INLINE_SHELL = re.compile(r"(?:^|\s)!`[^`]")
+INLINE_SHELL = re.compile(r"(?<!\S)!`[^`]+`")  # may span lines
 SHELL_FENCE = re.compile(r"```!.*?(?:```|\Z)", re.S)  # anywhere in a line, as Claude Code reads it
-FRONTMATTER_GRANT = re.compile(r"[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:")
+FRONTMATTER = re.compile(r"---[^\S\n]*\n(.*?)---", re.S)  # Claude Code stops at the first ---, wherever it is
+FRONTMATTER_GRANT = re.compile(
+    r"(?:^|[{,])\s{0,99}[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:"
+    r"|(?:^|[{,])\s{0,99}\"[^\"]{0,99}\\[^\"]{0,99}\"\s{0,9}:"  # a key written with escapes
+)
 
 
 def packages(args, runner):
@@ -222,9 +227,20 @@ def logical_lines(text):
 
 
 def frontmatter(text):
-    """The lines between the opening and closing `---`, or [] without a frontmatter block."""
-    lines = [line.rstrip() for line in text.split("\n")]
-    return lines[1 : lines.index("---", 1)] if lines[0] == "---" and "---" in lines[1:] else []
+    """The lines of the frontmatter block, or [] without one."""
+    block = FRONTMATTER.match(text)
+    return textwrap.dedent(block[1].replace("\r", "")).rstrip().split("\n") if block and block[1].strip() else []
+
+
+def located(pattern, text):
+    """(line number, column, matched text) for each match in a whole text."""
+    number, line_start, position = 1, 0, 0
+    for match in pattern.finditer(text):
+        if newlines := text.count("\n", position, match.start()):
+            number += newlines
+            line_start = text.rfind("\n", position, match.start()) + 1
+        position = match.start()
+        yield number, position - line_start, match[0]
 
 
 def is_described(rel):
@@ -236,26 +252,25 @@ def is_described(rel):
 
 
 def markdown_checks(text):
-    """(check, line number, text, 0) for shell and tool grants in a skill, agent or command file."""
-    grant = None
+    """(check, line number, text, position) for shell and tool grants in a skill, agent or command."""
+    grants, grant = [], None
     for number, line in enumerate(frontmatter(text), 2):
         if grant and (not line or line[0] in " \t-#"):  # nested under the key, so part of the grant
-            grant[2] += " " + line.strip()
+            grant[1] += " " + line.strip()
             continue
         if grant:
-            yield tuple(grant)
-        grant = ["tool-grant", number, line.strip(), 0] if FRONTMATTER_GRANT.match(line) else None
-    if grant:
-        yield tuple(grant)
-    shell_lines, line_at, position = set(), 1, 0
-    for fence in SHELL_FENCE.finditer(text):
-        line_at += text.count("\n", position, fence.start())
-        position = fence.start()
-        shell_lines.update(range(line_at, line_at + fence[0].removesuffix("```").rstrip().count("\n") + 1))
-    for number, line in enumerate(text.split("\n"), 1):
-        if number in shell_lines or INLINE_SHELL.search(line):
-            yield "inline-shell", number, line.strip(), 0
-
+            grants.append(grant)
+        grant = [number, line.strip()] if FRONTMATTER_GRANT.search(line) else None
+    for number, line in [*grants, grant] if grant else grants:
+        yield "tool-grant", number, line, max(0, line.find("Bash"))  # the grant that matters most
+    lines = text.split("\n")
+    shown = [line.strip() for line in lines]
+    for pattern in (INLINE_SHELL, SHELL_FENCE):
+        for number, at, command in located(pattern, text):
+            at -= len(lines[number - 1]) - len(lines[number - 1].lstrip())
+            yield "inline-shell", number, shown[number - 1], max(0, at)
+            for more in range(1, command.removesuffix("```").rstrip().count("\n") + 1):
+                yield "inline-shell", number + more, shown[number + more - 1], 0
 
 def json_strings(text):
     """(line number, decoded string) for each string in a valid JSON text."""
@@ -347,7 +362,7 @@ def host_names(line):
 
 def addressed_to_agent(text):
     """Every hit, line by line: one harmless match must not stand in for another."""
-    previous, previous_hit = "", True
+    previous = ""
     for number, line in enumerate(text.split("\n"), 1):
         line, last = line.strip(), None
         for match in ADDRESSED_TO_AGENT.finditer(line):
@@ -355,11 +370,12 @@ def addressed_to_agent(text):
                 last = match.start()
                 yield "addressed-to-agent", number, line, last
         # Prose is often wrapped, so also look across the line break.
-        if last is None and not previous_hit:
-            joined = previous[-200:] + " " + line[:200].lstrip(" \t>*#/-")
-            if match := ADDRESSED_TO_AGENT.search(joined):
+        head = previous[-200:]
+        joined = head + " " + line[:200].lstrip(" \t>*#/-")
+        for match in ADDRESSED_TO_AGENT.finditer(joined):
+            if match.start() < len(head) < match.end():
                 yield "addressed-to-agent", number - 1, joined, match.start()
-        previous, previous_hit = line, last is not None
+        previous = line
 
 
 def inspect_text(text):
@@ -429,7 +445,7 @@ def scan(root, inspected):
             extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
         )
         in_code = set() if is_prose else names
-        in_code = in_code.union(*(host_names(line) for check, _, line, _ in hits if check in RUN_FROM_MARKDOWN))
+        in_code = in_code.union(*map(host_names, {line for check, _, line, _ in hits if check in RUN_FROM_MARKDOWN}))
         findings += [(check, rel, number, line, at) for check, number, line, at in hits]
         if is_described(rel) and (block := frontmatter(text)):
             described[rel] = "\n".join(block)
