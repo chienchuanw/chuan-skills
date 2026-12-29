@@ -45,6 +45,7 @@ Skills tagged **⚡ auto** are fired automatically by the superpowers `using-sup
 | Create a new skill                            | `/skill-creator`, writing-skills                         |
 | Benchmark a skill                             | `/skill-benchmark <name>`                                |
 | Capture lessons into a skill                  | `/gotcha-capture <name>`                                 |
+| Vet a third-party plugin before listing it    | `/vet-plugin <owner/repo>`                               |
 | Audit CLAUDE.md                               | `/claude-md-improver`                                    |
 
 ---
@@ -320,6 +321,7 @@ Persist knowledge, improve skills, keep CLAUDE.md honest.
 | handoff-prompt         | `/handoff-prompt`         | Emit a paste-prompt to resume in a fresh session (spec locked / context near full); includes a suggested model/effort line |  |
 | gotcha-capture         | `/gotcha-capture <skill>` | After a skill fails — capture lessons         |       |
 | skill-benchmark        | `/skill-benchmark <skill>`| Score a skill across 6 dimensions              |       |
+| vet-plugin             | `/vet-plugin <repo\|name>` | Before listing or upgrading a third-party plugin |     |
 | skill-creator          | `/skill-creator`          | New skills or iteration                        |       |
 | writing-skills         | (chained)                 | TDD approach to skill building                 | chain |
 | claude-md-improver     | `/claude-md-improver`     | Audit/improve CLAUDE.md                        |       |
@@ -436,6 +438,7 @@ Superpowers' `using-superpowers` meta-skill enforces: **if there's even a 1% cha
 # Skill maintenance
 /skill-creator                    # new skill
 /skill-benchmark <name>           # score a skill
+/vet-plugin <owner/repo>          # vet a third-party plugin, then pin it
 /claude-md-improver               # audit CLAUDE.md
 
 # One-time setup
@@ -450,7 +453,7 @@ Superpowers' `using-superpowers` meta-skill enforces: **if there's even a 1% cha
 |----------------------------------------------------------------------|----------|---------------------------------------|
 | commit-msg, readme, branch-report, seo-meta, pre-push-test           | Local    | `plugins/<name>/`                     |
 | gh-issue, gh-dev, gh-pr, gh-comment, gh-archive                      | Local    | `plugins/gh/`                         |
-| gotcha-capture, skill-benchmark                                      | Local    | `plugins/skill-optimize/`             |
+| gotcha-capture, skill-benchmark, vet-plugin                          | Local    | `plugins/skill-optimize/`             |
 | model-advisor, auto-integrate, ui-visual-gate, handoff-prompt        | Local    | `plugins/dev/`                        |
 | brainstorming, writing-plans, executing-plans, TDD, debugging, …    | External | `obra/superpowers`                    |
 | skill-creator, writing-skills                                        | External | `anthropics/skills`                   |

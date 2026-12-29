@@ -29,7 +29,7 @@ Local plugins are organized into **domain bundles** -- each plugin groups the sk
 | `dev` | local | `feature`, `health-audit` | Development lifecycle: end-to-end feature delivery (issue → branch → TDD → simplify → code review → PR → merge) and five-dimension codebase health audits |
 | `git` | local | `commit-msg`, `branch-report`, `pre-push-test`, `gh-issue`, `gh-dev`, `gh-pr`, `gh-comment`, `gh-fix`, `gh-archive` | Git & GitHub workflow: commit messages, branch reports, a test-before-push hook, plus the full `gh` suite for issues, branches, PRs, comments, and review feedback |
 | `docs` | local | `readme`, `seo-meta` | Documentation & content: write/improve a README, and generate SEO frontmatter for markdown articles |
-| `skill-optimize` | local | `gotcha-capture`, `skill-benchmark` | Skill-authoring meta-tools: document pitfalls into a skill, and score/improve skill quality |
+| `skill-optimize` | local | `gotcha-capture`, `skill-benchmark`, `vet-plugin` | Skill meta-tools: document pitfalls into a skill, score/improve skill quality, and vet a third-party plugin before listing it here |
 | `gma2` | local | `connect`, `presets`, `setlist`, `cuelist`, `bpm` | grandMA2 lighting console (via the gma2 MCP server): connect/verify the desk, build Gobo/Color/Beam/Focus presets from fixture XML, build a per-song set-list system from a rundown, import a song's cue-list CSV into its sequence, and detect audio BPM into song macros |
 | `skill-creator` | external | -- | Create, test, evaluate, and iteratively improve Claude Code skills |
 | `superpowers` | external | -- | Advanced skills for brainstorming, planning, debugging, TDD, code review, and parallel agents |
@@ -97,6 +97,7 @@ Once a bundle is installed, invoke any of its skills as a slash command inside C
 **`skill-optimize`**
 - `/gotcha-capture` -- Mines conversation history for failure knowledge and writes it into a skill's Gotchas section.
 - `/skill-benchmark` -- Scores skill quality with variance analysis and produces an improvement report.
+- `/vet-plugin` -- Checks a third-party skill or plugin for security and usability problems, then lists it pinned to the exact commit that was checked. Also vets upgrades by diff.
 
 **External**
 - `/skill-creator` -- Walks you through creating, testing, and refining a new Claude Code skill.
@@ -128,9 +129,12 @@ chuan-skills/
 │   │       ├── readme/         # Write/improve a README
 │   │       └── seo-meta/       # SEO frontmatter for markdown articles
 │   ├── skill-optimize/
+│   │   ├── agents/
+│   │   │   └── plugin-reviewer.md # Read-only reviewer used by vet-plugin
 │   │   └── skills/
 │   │       ├── gotcha-capture/ # Document pitfalls into a skill
-│   │       └── skill-benchmark/# Score skill quality
+│   │       ├── skill-benchmark/# Score skill quality
+│   │       └── vet-plugin/     # Vet and pin third-party plugins
 │   └── gma2/                   # Hardware: grandMA2 console via the gma2 MCP server
 │       └── skills/
 │           ├── connect/        # Register the MCP + verify the console
@@ -168,6 +172,12 @@ Instructions that Claude follows when the skill is invoked...
 ```
 
 Skills may optionally include subdirectories for agents, scripts, reference files, or assets.
+
+## Adding an External Plugin
+
+Run `/vet-plugin <owner/repo>` from this repository. It never runs the plugin's code. It reports PASS, REVIEW or BLOCK together with what it could not review, and after you confirm it writes the `marketplace.json` entry with the vetted commit in `sha`. To upgrade later, run `/vet-plugin <entry-name>`; only the changes since the pinned commit are reviewed.
+
+A PASS means nothing was found in what was reviewed, not that the plugin is proven safe.
 
 ## Contributing
 

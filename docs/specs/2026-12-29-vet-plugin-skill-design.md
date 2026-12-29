@@ -72,6 +72,7 @@ Python standard library only, run with `-I`, JSON on stdout. It flags; it does n
 | Check | Why |
 |---|---|
 | Invisible, bidi and tag Unicode characters | Instructions a human reviewer cannot see |
+| Text that addresses AI agents or reviewers, or asks to hide things from the user | Backs up the reviewer, which is the one being addressed (added after acceptance runs) |
 | Run-time fetches: `curl \| sh`, `npx`/`uvx`/`pip install` without an exact version, self-update | Code that changes after the pin |
 | Outbound hosts | Where data could go |
 | Reads of credentials or env: `~/.ssh`, `~/.aws`, keychain, `.env`, token variables | Data theft |
@@ -109,6 +110,8 @@ The user can accept a REVIEW. For a BLOCK the skill does not write the entry.
 ## Files
 
 - `plugins/skill-optimize/skills/vet-plugin/SKILL.md`
+- `plugins/skill-optimize/skills/vet-plugin/scripts/fetch.sh` and `test_fetch.py` (a script because
+  `$1`-style names inside SKILL.md are replaced by the slash command's arguments)
 - `plugins/skill-optimize/skills/vet-plugin/scripts/scan.py` and `test_scan.py`
 - `plugins/skill-optimize/agents/plugin-reviewer.md`
 - `marketplace.json` description, README, CLAUDE.md, workflow.md. CLAUDE.md also gains a rule: external
