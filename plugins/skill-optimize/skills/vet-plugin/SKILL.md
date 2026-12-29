@@ -144,12 +144,12 @@ upgrade, start from `diff.json` instead: it holds only what is new, plus `change
 Build the **must-review list** from file names, without opening files, and save it to `$WORK/must.txt` (one
 path per line, relative to `$ROOT`). List directories with `find`, not from memory. Write single files with the
 Write tool, spelled as `find` prints them: those of item 1 below to `$WORK/must-first.txt`, the others to
-`$WORK/must-rest.txt`. Then join the parts with `awk 1`, because `cat` would merge two paths into one where a file
+`$WORK/must-rest.txt`. Always write both, with only a line break in a part that has no entries, so that a
+forgotten part stops the next command instead of going unnoticed. Then join the parts with `awk 1`, because `cat` would merge two paths into one where a file
 does not end in a newline. Keep the `./`, or a directory called `-delete` becomes an option:
 
 ```bash
 (cd "$ROOT" && find ./skills/foo ./skills/bar -type f) > "$WORK/must-dirs.txt"   # the directories of loaded components
-touch "$WORK/must-first.txt" "$WORK/must-rest.txt"   # either may have no entries
 awk 1 "$WORK/must-first.txt" "$WORK/must-dirs.txt" "$WORK/must-rest.txt" > "$WORK/must.txt" && wc -l "$WORK/must.txt"
 ```
 

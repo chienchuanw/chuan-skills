@@ -80,6 +80,7 @@ common spellings and can be evaded, so a clean scan is not evidence of safety. T
 | Writes to `~/.claude`, `CLAUDE.md`, shell profiles, launch agents, git hooks | Persistence |
 | `eval`/`exec`, decoded blobs, minified files | Hidden behaviour |
 | `allowed-tools` grants and inline shell in skills and commands | Pre-approved commands |
+| File names that contain a shell command | Run when a tool or person pastes the name |
 | Binaries, archives, symlinks, submodules, Git LFS pointers, oversized files, colliding names | Cannot be reviewed as text, or differ from what gets installed |
 
 Excerpts are truncated and escaped, because they are untrusted text.
@@ -108,6 +109,8 @@ The user can accept a REVIEW. For a BLOCK the skill does not write the entry.
 - The pin covers the plugin's files, not what they download at run time. Those are always listed.
 - The reviewer can still be misled by text it reads. It has no shell or network tools, its report is
   treated as data, and the inventory does not depend on it.
+- `scan.py` misses less common spellings. The known ones are listed in issue #70. They cost a hint, not
+  coverage: the reviewer still has to read every must-review file.
 - `Read` is not confined to the clone, so the reviewer is told to stay inside it.
 - URLs, paths and file names from the plugin are attacker-controlled too. They reach the shell only through
   files (`"$(cat "$WORK/root.txt")"`), never as command text, where `$(...)` in a name would run (added after
