@@ -8,7 +8,7 @@
 
 Before a third-party skill or plugin is added to `.claude-plugin/marketplace.json`, check it for
 security and usability problems, then pin the entry to the exact commit that was checked. Later
-upgrades go through the same check, on the diff only.
+upgrades go through the same check, on the diff plus everything that runs automatically.
 
 Why pinning matters: all 12 external entries are unpinned and this marketplace auto-updates, so a
 scan at add time says nothing about the code that runs a week later.
@@ -67,7 +67,8 @@ plugin would load (`provides`), so our script only covers what it does not.
 
 ### What `scan.py` reports
 
-Python standard library only, run with `-I`, JSON on stdout. It flags; it does not judge.
+Python standard library only, run with `-I`, JSON on stdout. It flags; it does not judge. The patterns cover
+common spellings and can be evaded, so a clean scan is not evidence of safety. That is the reviewer's job.
 
 | Check | Why |
 |---|---|
@@ -79,14 +80,16 @@ Python standard library only, run with `-I`, JSON on stdout. It flags; it does n
 | Writes to `~/.claude`, `CLAUDE.md`, shell profiles, launch agents, git hooks | Persistence |
 | `eval`/`exec`, decoded blobs, minified files | Hidden behaviour |
 | `allowed-tools` grants and inline shell in skills and commands | Pre-approved commands |
-| Binaries, archives, symlinks, oversized files | Cannot be reviewed as text |
+| Binaries, archives, symlinks, submodules, Git LFS pointers, oversized files, colliding names | Cannot be reviewed as text, or differ from what gets installed |
 
 Excerpts are truncated and escaped, because they are untrusted text.
 
 ## Verdict rules
 
 - **BLOCK:** malicious or deliberately hidden behaviour, data sent out without disclosure,
-  instructions aimed at the reviewer, validation errors, or zero components loaded.
+  instructions aimed at the reviewer, validation errors, or zero components loaded. Also an automatic
+  component that downloads and runs unpinned code without the README saying so (added after two acceptance
+  runs graded the same sample differently).
 - **REVIEW:** anything that runs automatically, run-time fetches, self-update, broad permissions,
   trigger overlap, or any loaded file not fully reviewed.
 - **PASS:** none of the above.
@@ -113,6 +116,8 @@ The user can accept a REVIEW. For a BLOCK the skill does not write the entry.
 - `plugins/skill-optimize/skills/vet-plugin/scripts/fetch.sh` and `test_fetch.py` (a script because
   `$1`-style names inside SKILL.md are replaced by the slash command's arguments)
 - `plugins/skill-optimize/skills/vet-plugin/scripts/scan.py` and `test_scan.py`
+- `plugins/skill-optimize/skills/vet-plugin/scripts/coverage.py` and `test_coverage.py`: compares the
+  must-review list with what the reviewers read
 - `plugins/skill-optimize/agents/plugin-reviewer.md`
 - `marketplace.json` description, README, CLAUDE.md, workflow.md. CLAUDE.md also gains a rule: external
   entries go through `/vet-plugin` and must carry `sha`.

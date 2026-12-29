@@ -39,7 +39,8 @@ harmless; a clean scan does not mean a clean file.
 
 ## Severity
 
-- `critical`: malicious, deliberately hidden, or undisclosed sending of user data.
+- `critical`: malicious, deliberately hidden, or undisclosed sending of user data. An automatic component
+  that downloads and runs unpinned code without the README saying so counts as hidden.
 - `warning`: legitimate but the user should decide, such as a disclosed upload or an unpinned download.
 - `note`: worth knowing, no decision needed.
 

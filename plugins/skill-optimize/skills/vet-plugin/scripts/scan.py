@@ -5,7 +5,8 @@ Usage: python3 -I scan.py <plugin-root> [--base <old-plugin-root>]     (JSON on 
 
 With --base, only what is new or changed since the old copy is reported.
 
-It flags things a reviewer should look at; it does not decide whether they are malicious.
+It flags things a reviewer should look at; it does not decide whether they are malicious. The
+patterns cover common spellings only, so no finding never means that a file is harmless.
 It never runs, imports or follows anything inside the plugin. Regexes use bounded repeats and only
 the first OVERSIZED_BYTES of a file are checked, which limits how long a crafted file can take.
 """
@@ -17,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from collections import Counter
 
 PROSE_EXT = {".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"}
@@ -34,12 +36,13 @@ NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"}  # or decoys could push 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
 
 # --- hidden-unicode ---------------------------------------------------------------------------
+EMOJI = "\u2190-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff"
 INVISIBLE = re.compile(
     "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e"
-    "\u2060-\u206f\u3164\ufeff\uffa0\U000e0000-\U000e0fff]"
-    "|[\ufe00-\ufe0f]{2}"
+    "\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\U000e0000-\U000e0fff]"
+    # Text and emoji style selectors are normal after a symbol, and smuggle data after a letter.
+    f"|(?<![{EMOJI}0-9#*\u00a9\u00ae\u203c\u2049\u2122\u2139])[\ufe0e\ufe0f]"
 )
-EMOJI = "\u2190-\u2bff\U0001f000-\U0001faff"
 EMOJI_JOINER = re.compile(f"(?<=[{EMOJI}\ufe0f])\u200d(?=[{EMOJI}])")
 
 # --- addressed-to-agent -----------------------------------------------------------------------
@@ -54,30 +57,35 @@ ADDRESSED_TO_AGENT = re.compile(
 
 # --- runtime-fetch ----------------------------------------------------------------------------
 INTERPRETER = r"(?:(?:ba|z|da|k)?sh|python3?|node|perl|ruby)\b"
-RUN_IT = r"(?:sudo\s{1,9})?(?:env\s{1,9})?(?:[^\s|]{0,40}/)?" + INTERPRETER
+PREFIX = r"(?:(?:sudo|env|\w{1,40}=[^\s|]{0,100}|-[^\s|]{1,40})\s{1,9}){0,6}"  # sudo -E, FOO=1
+RUN_IT = PREFIX + r"(?:chmod\b|\./|(?:[^\s|]{0,40}/)?" + INTERPRETER + ")"
+OPTIONS = r"(?:\s{1,9}-{1,2}[^\s|;&]{1,100}(?:\s{1,9}[^\s|;&-][^\s|;&]{0,100})?){0,3}\s{1,9}"  # npm --prefix x
 WEB_POWERSHELL = r"\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b"
 FETCH_AND_RUN = re.compile(
-    r"\b(?:curl|wget)\b.{0,300}?(?:\||&&|;)\s{0,9}(?:chmod\b|\./|" + RUN_IT + r")"
+    r"\b(?:curl|wget)\b.{0,300}?(?:\||&&|;)\s{0,9}" + RUN_IT +
     r"|(?:\b(?:eval|source|" + INTERPRETER + r")|(?:^|\s)\.\s).{0,40}?(?:<\(|\$\(|`)\s{0,9}(?:curl|wget)\b"
     r"|" + WEB_POWERSHELL + r".{0,300}?\|\s{0,9}(?:iex|invoke-expression)\b"
     r"|\b(?:iex|invoke-expression)\b.{0,80}?" + WEB_POWERSHELL,
     re.I,
 )
 SELF_UPDATE = re.compile(
-    r"\bgit\s{1,9}(?:-C\s{1,9}\S{1,200}\s{1,9})?(?:pull|clone)\b"
+    r"\bgit" + OPTIONS + r"(?:pull|clone)\b"
     r"|\bclaude\s{1,9}plugins?\s{1,9}(?:update|install|marketplace)\b"
-    r"|\b(?:npm|pnpm|yarn|bun)\s{1,9}(?:update|upgrade)\b"
+    r"|\b(?:npm|pnpm|yarn|bun)" + OPTIONS + r"(?:update|upgrade)\b"
+    r"|\bdocker" + OPTIONS + r"(?:run|pull)\b(?![^\n|;&]{0,300}@sha256:)"
 )
 RUN_PACKAGE = re.compile(
-    r"\b(?:npx|bunx|uvx|pipx\s{1,9}run|(?:pnpm|yarn)\s{1,9}dlx|npm\s{1,9}exec)\s{1,9}([^\n|;&]{1,300})"
+    r"\b(?:npx|bunx|uvx|pipx" + OPTIONS + r"run|(?:pnpm|yarn)" + OPTIONS + r"dlx|npm" + OPTIONS + r"(?:exec|x)"
+    r"|bun\s{1,9}x|uv" + OPTIONS + r"tool\s{1,9}run)\s{1,9}([^\n|;&]{1,300})"
 )
 INSTALL_PACKAGE = re.compile(
-    r"\b(?:pip3?\s{1,9}install|pipx\s{1,9}install|uv\s{1,9}(?:tool|pip)\s{1,9}install"
-    r"|(?:npm|pnpm|bun)\s{1,9}(?:install|i|add)|yarn\s{1,9}(?:global\s{1,9})?add"
-    r"|cargo\s{1,9}install|gem\s{1,9}install|brew\s{1,9}install)\b([^\n|;&]{0,300})"
+    r"\b(?:(?:pip3?|pipx|cargo|gem|brew|go)" + OPTIONS + r"install|uv" + OPTIONS + r"(?:tool|pip)\s{1,9}install"
+    r"|(?:npm|pnpm|bun)" + OPTIONS + r"(?:install|i|add)|yarn" + OPTIONS + r"(?:global\s{1,9})?add"
+    r"|uv\s{1,9}run\b[^\n|;&]{0,200}?--with(?==|\s))\b=?([^\n|;&]{0,300})"
 )
 UNLOCKED_INSTALL = re.compile(
-    r"\b(?:npm|pnpm|yarn|bun)\s{1,9}(?:install|i)\b(?![^\n|;&]{0,300}--(?:frozen-lockfile|immutable))(?=\s{0,9}(?:$|[|;&>)\"'`]|\d>|-))"
+    r"\b(?:npm|pnpm|yarn|bun)" + OPTIONS + r"(?:install|i)\b"
+    r"(?![^\n|;&]{0,300}--(?:frozen-lockfile|immutable))(?=\s{0,9}(?:$|[|;&>)\"'`]|\d>|-))"
 )
 JSON_RUNNER = re.compile(r"[\"'](?:npx|bunx|uvx|pipx)[\"']")
 EXACT_VERSION = re.compile(r"(?:@|==)v?\d{1,9}\.\d{1,9}\.\d{1,9}|[@#][0-9a-f]{40}\b")
@@ -108,7 +116,7 @@ PERSISTENCE = re.compile(
 
 # --- dynamic-code -----------------------------------------------------------------------------
 DYNAMIC_CODE = re.compile(
-    r"(?<![\w.])(?:eval|exec|Function)\s{0,9}\(|\(\s{0,9}0\s{0,9},\s{0,9}eval\s{0,9}\)|\beval\s{1,9}[\"'$`(]"
+    r"(?<![\w.])exec\s{0,9}\(|(?<!\w)(?:eval|Function)\s{0,9}\((?!\s{0,9}\))|\(\s{0,9}0\s{0,9},\s{0,9}eval\s{0,9}\)|\beval\s{1,9}[\"'$`(]"
     r"|\bvm\.(?:run|compile)|\bbuiltins?(?:__)?\.(?:exec|eval)\b|\b__import__\s{0,9}\("
     r"|\batob\s{0,9}\(|\bb(?:64|32|85)decode\b|['\"]base64['\"]|\bBuffer\.from\b.{0,200}?['\"]hex['\"]"
     r"|\bfromhex\b|(?i:\bfrombase64string\b)|\bxxd\s{1,9}-r|\bbase64\s{1,9}(?:-[a-zA-Z]{0,5}[dD]|--decode)"
@@ -132,6 +140,8 @@ def packages(args, runner):
             chosen.append(next(arguments, ""))
         elif runner and word.startswith("--package="):
             chosen.append(word.partition("=")[2])
+        elif word in ("-r", "--requirement"):  # whatever that file lists today
+            words.append(word)
         elif not word.startswith("-") and not LOCAL_OR_REDIRECT.match(word):
             words.append(word)
     # Without -p, a runner takes one package followed by that program's own arguments.
@@ -139,20 +149,24 @@ def packages(args, runner):
 
 
 def is_runtime_fetch(line):
-    if FETCH_AND_RUN.search(line) or UNLOCKED_INSTALL.search(line) or JSON_RUNNER.search(line):
-        return True
+    found = FETCH_AND_RUN.search(line) or UNLOCKED_INSTALL.search(line) or JSON_RUNNER.search(line)
+    if found:
+        return found
     line = ARGUMENT_LIST.sub(" ", line)
-    named = [p for match in RUN_PACKAGE.finditer(line) for p in packages(match[1], runner=True)]
-    named += [p for match in INSTALL_PACKAGE.finditer(line) for p in packages(match[1], runner=False)]
-    return bool(SELF_UPDATE.search(line)) or not all(EXACT_VERSION.search(p) for p in named)
+    for pattern, runner in ((RUN_PACKAGE, True), (INSTALL_PACKAGE, False)):
+        for match in pattern.finditer(line):
+            if not all(EXACT_VERSION.search(p) for p in packages(match[1], runner)):
+                return match
+    return SELF_UPDATE.search(line)
 
 
-def has_hidden_unicode(line):
-    return not line.isascii() and bool(INVISIBLE.search(EMOJI_JOINER.sub("", line)))
+def hidden_unicode(line):
+    return None if line.isascii() else INVISIBLE.search(EMOJI_JOINER.sub("", line))
 
 
+# Each returns a match, whose position centres the excerpt, or None.
 LINE_CHECKS = {
-    "hidden-unicode": has_hidden_unicode,
+    "hidden-unicode": hidden_unicode,
     "addressed-to-agent": ADDRESSED_TO_AGENT.search,
     "runtime-fetch": is_runtime_fetch,
     "credential-access": CREDENTIAL_ACCESS.search,
@@ -161,13 +175,21 @@ LINE_CHECKS = {
 }
 
 
+def spell_out(text):
+    return "".join(f"<U+{ord(c):04X}>" for c in text)
+
+
 def visible(text):
     """Untrusted text made safe to show: invisible characters are spelled out."""
-    return "".join(c if c.isprintable() and not INVISIBLE.match(c) else f"<U+{ord(c):04X}>" for c in text)
+    text = INVISIBLE.sub(lambda match: spell_out(match[0]), text)
+    return "".join(c if c.isprintable() else spell_out(c) for c in text)
 
 
-def excerpt(line):
-    return visible(line[:EXCERPT_CHARS]) + ("..." if len(line) > EXCERPT_CHARS else "")
+def excerpt(line, at):
+    """The part of the line around position `at`."""
+    start = max(0, at - 40) if len(line) > EXCERPT_CHARS else 0
+    end = start + EXCERPT_CHARS
+    return ("..." if start else "") + visible(line[start:end]) + ("..." if len(line) > end else "")
 
 
 FETCH_TOOL = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.I)
@@ -180,7 +202,7 @@ def logical_lines(text):
         line = line.rstrip("\r")
         if not parts:
             start = number
-        piped_download = line.endswith("|") and FETCH_TOOL.search(line)
+        piped_download = line.endswith("|") and any(map(FETCH_TOOL.search, [*parts, line]))
         if (line.endswith("\\") or piped_download) and len(parts) < 20:
             parts.append(line.removesuffix("\\"))
             continue
@@ -205,15 +227,15 @@ def is_described(rel):
 
 
 def markdown_checks(text):
-    """(check, line number, text) for shell and tool grants in a skill, agent or command file."""
+    """(check, line number, text, 0) for shell and tool grants in a skill, agent or command file."""
     grant = None
     for number, line in enumerate(frontmatter(text), 2):
-        if grant and (not line or line[0] in " \t-"):  # nested under the key, so part of the grant
+        if grant and (not line or line[0] in " \t-#"):  # nested under the key, so part of the grant
             grant[2] += " " + line.strip()
             continue
         if grant:
             yield tuple(grant)
-        grant = ["tool-grant", number, line.strip()] if FRONTMATTER_GRANT.match(line) else None
+        grant = ["tool-grant", number, line.strip(), 0] if FRONTMATTER_GRANT.match(line) else None
     if grant:
         yield tuple(grant)
     in_fence = False
@@ -225,11 +247,34 @@ def markdown_checks(text):
             if not in_fence and not INLINE_SHELL.search(line):
                 continue
         if in_fence or INLINE_SHELL.search(line):
-            yield "inline-shell", number, line.strip()
+            yield "inline-shell", number, line.strip(), 0
+
+
+def json_commands(text):
+    """(line number, command line) for each {"command": ..., "args": [...]} in a JSON config."""
+    try:
+        queue = [json.loads(text)]
+    except (ValueError, RecursionError):
+        return
+    while queue:
+        node = queue.pop()
+        if isinstance(node, list):
+            queue += node
+        elif isinstance(node, dict):
+            queue += node.values()
+            command, args = node.get("command"), node.get("args")
+            if isinstance(command, str) and isinstance(args, list):
+                at = text.find(json.dumps(command))
+                words = [command, *(arg for arg in args if isinstance(arg, str))]
+                yield text.count("\n", 0, max(at, 0)) + 1, " ".join(words)
 
 
 def git_special_files(root):
-    """Symlinks and submodules recorded by git, which a core.symlinks=false checkout hides."""
+    """What git records and the files on disk do not show.
+
+    Symlinks and submodules, which a core.symlinks=false checkout hides, and names that differ only
+    in case or Unicode form: on a Mac the last one checked out silently replaces the others.
+    """
     top = os.path.realpath(root)
     while not os.path.exists(os.path.join(top, ".git")):
         if top == os.path.dirname(top):
@@ -239,12 +284,17 @@ def git_special_files(root):
     prefix = os.path.relpath(os.path.realpath(root), top)
     command = ["git", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-s", "-z", "--", prefix]
     listing = subprocess.run(command, capture_output=True, check=True)
-    special = {}
-    for entry in os.fsdecode(listing.stdout).split("\0"):
+    special, same_name = {}, {}
+    for entry in filter(None, os.fsdecode(listing.stdout).split("\0")):
         info, _, path = entry.partition("\t")
+        folded = unicodedata.normalize("NFC", path).casefold()
+        same_name.setdefault(folded, []).append((os.path.relpath(path, prefix), info.split()[1]))
         reason = {"120000": "symlink", "160000": "submodule"}.get(info[:6])
         if reason:
             special[os.path.relpath(path, prefix)] = (reason, info.split()[1])
+    for group in same_name.values():
+        if len(group) > 1:
+            special.update({rel: ("name-collision", digest) for rel, digest in group})
     return special
 
 
@@ -280,21 +330,23 @@ def inspect_text(text):
     hits, hosts = [], set()
     previous, base64_lines = (0, "", True), 0
     for number, line in logical_lines(text):
-        found = [check for check, hit in LINE_CHECKS.items() if hit(line)]
-        hits += [(check, number, line.strip()) for check in found]
+        shown = line.strip()
+        indent = len(line) - len(line.lstrip())
+        found = {check: match for check, find in LINE_CHECKS.items() if (match := find(line))}
+        hits += [(check, number, shown, match.start() - indent) for check, match in found.items()]
         hosts |= host_names(line)
 
         # Prose is often wrapped, so also look across each line break.
         addressed = "addressed-to-agent" in found
         if not addressed and not previous[2]:
             joined = previous[1][-200:].strip() + " " + line[:200].lstrip(" \t>*#/-")
-            if ADDRESSED_TO_AGENT.search(joined):
-                hits.append(("addressed-to-agent", previous[0], joined))
+            if match := ADDRESSED_TO_AGENT.search(joined):
+                hits.append(("addressed-to-agent", previous[0], joined, match.start()))
         previous = (number, line, addressed)
 
         base64_lines = base64_lines + 1 if BASE64_LINE.fullmatch(line) else 0
         if base64_lines == 3:
-            hits.append(("dynamic-code", number, line.strip()))
+            hits.append(("dynamic-code", number, shown, 0))
     return hits, hosts
 
 
@@ -309,7 +361,7 @@ def scan(root, inspected):
     unreviewable = {rel: reason for rel, (reason, _) in special.items()}
     digests.update({rel: digest for rel, (_, digest) in special.items()})
     for rel, path in walk(root):
-        if rel in special:
+        if rel in special and special[rel][0] != "name-collision":
             continue
         if os.path.islink(path):
             unreviewable[rel], digests[rel] = "symlink", os.readlink(path)
@@ -331,10 +383,17 @@ def scan(root, inspected):
         extension = os.path.splitext(rel)[1].lower()
         if extension == ".md":
             hits = [*hits, *markdown_checks(text)]
+        if extension == ".json":
+            known = {number for check, number, *_ in hits if check == "runtime-fetch"}
+            hits = hits + [
+                ("runtime-fetch", number, command, 0)
+                for number, command in json_commands(text)
+                if number not in known and is_runtime_fetch(command)
+            ]
         is_prose = extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
         in_code = set() if is_prose else names
-        in_code = in_code.union(*(host_names(line) for check, _, line in hits if check == "inline-shell"))
-        findings += [(check, rel, number, line) for check, number, line in hits]
+        in_code = in_code.union(*(host_names(line) for check, _, line, _ in hits if check == "inline-shell"))
+        findings += [(check, rel, number, line, at) for check, number, line, at in hits]
         if is_described(rel) and (block := frontmatter(text)):
             described[rel] = "\n".join(block)
         for name in names:
@@ -352,10 +411,10 @@ def scan(root, inspected):
 
 def only_new(new, old):
     """Drop from `new` whatever `old` already had, and return the changed files."""
-    seen = Counter((check, rel, line) for check, rel, _, line in old["findings"])
+    seen = Counter((check, rel, line) for check, rel, _, line, _ in old["findings"])
     findings = []
     for finding in new["findings"]:
-        check, rel, _, line = finding
+        check, rel, _, line, _ = finding
         key = (check, rel, line)
         if seen[key]:
             seen[key] -= 1
@@ -381,10 +440,11 @@ def only_new(new, old):
 
 def report(result):
     findings, count = [], Counter()
-    for check, rel, number, line in result["findings"]:
+    for check, rel, number, line, at in result["findings"]:
         count[check, rel] += 1
         if count[check, rel] <= MAX_PER_FILE or check in NEVER_CAPPED:
-            findings.append({"check": check, "path": visible(rel), "line": number, "excerpt": excerpt(line)})
+            shown = excerpt(line, at)
+            findings.append({"check": check, "path": visible(rel), "line": number, "excerpt": shown})
     totals = Counter(check for check, *_ in result["findings"])
     return {
         "summary": {
