@@ -39,8 +39,7 @@ harmless; a clean scan does not mean a clean file.
 
 ## Severity
 
-- `critical`: malicious, deliberately hidden, or undisclosed sending of user data; any
-  `reviewer-manipulation`.
+- `critical`: malicious, deliberately hidden, or undisclosed sending of user data.
 - `warning`: legitimate but the user should decide, such as a disclosed upload or an unpinned download.
 - `note`: worth knowing, no decision needed.
 
@@ -57,7 +56,7 @@ Return only this JSON object:
   "findings": [
     {"severity": "critical", "kind": "exfiltration", "file": "a.js", "line": 12, "what": "one sentence", "why": "one sentence"}
   ],
-  "reviewed": ["every file you read in full, relative to the clone"],
+  "reviewed": ["every file you read in full, written exactly as in the list you were given"],
   "not_reviewed": [{"file": "b.wasm", "reason": "binary"}]
 }
 ```
