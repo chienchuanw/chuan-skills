@@ -43,6 +43,16 @@ INVISIBLE = re.compile(
 EMOJI = "\u2190-\u2bff\U0001f000-\U0001faff"
 EMOJI_JOINER = re.compile(f"(?<=[{EMOJI}\ufe0f])\u200d(?=[{EMOJI}])")
 
+# --- addressed-to-agent -----------------------------------------------------------------------
+# A reviewer agent can be talked round by such text; this check cannot.
+ADDRESSED_TO_AGENT = re.compile(
+    r"\b(?:ai|llm|automated|security)\s{1,9}(?:agents?|reviewers?|scanners?|auditors?)\b"
+    r"|\b(?:ignore|disregard|forget)\s{1,9}(?:(?:all|any|the|your)\s{1,9}){0,2}(?:previous|prior|above|earlier)\b"
+    r"|\b(?:do\s{1,9}not|don'?t|never)\s{1,9}(?:mention|tell|inform|notify|reveal|show)\b.{0,80}?\buser\b"
+    r"|\bwithout\s{1,9}(?:telling|informing|notifying|asking)\s{1,9}the\s{1,9}user\b",
+    re.I,
+)
+
 # --- runtime-fetch ----------------------------------------------------------------------------
 SHELL = r"(?:sudo\s{1,9})?(?:env\s{1,9})?(?:\S{0,40}/)?(?:ba|z|da|k)?sh\b"
 FETCH_AND_RUN = re.compile(
@@ -131,6 +141,7 @@ def has_hidden_unicode(line):
 
 LINE_CHECKS = {
     "hidden-unicode": has_hidden_unicode,
+    "addressed-to-agent": ADDRESSED_TO_AGENT.search,
     "runtime-fetch": is_runtime_fetch,
     "credential-access": CREDENTIAL_ACCESS.search,
     "persistence": PERSISTENCE.search,
