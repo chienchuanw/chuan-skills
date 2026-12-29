@@ -33,7 +33,9 @@ LONG_LINE_CHARS = 2000  # the Read tool cuts lines here, so a reviewer cannot se
 FRONTMATTER_CHARS = 1500
 MAX_PER_FILE = 20  # findings of one check in one file; the rest are counted in "omitted"
 RUN_FROM_MARKDOWN = {"inline-shell", "tool-grant"}
-NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"}  # or decoys could push the real one out
+NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"} | RUN_FROM_MARKDOWN  # or decoys could hide the real one
+SHELL_IN_NAME = re.compile(r"\$\(|[`;|]")  # runs a command when the name is pasted into a shell
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
 
@@ -134,10 +136,14 @@ BASE64_LINE = re.compile(r"[\s\"'`]{0,99}[A-Za-z0-9+/]{60,200}={0,2}[\s\"'`+,;)]
 INLINE_SHELL = re.compile(r"(?<!\S)!`[^`]+`")  # may span lines
 SHELL_FENCE = re.compile(r"```!.*?(?:```|\Z)", re.S)  # anywhere in a line, as Claude Code reads it
 FRONTMATTER = re.compile(r"---[^\S\n]*\n(.*?)---", re.S)  # Claude Code stops at the first ---, wherever it is
-FRONTMATTER_GRANT = re.compile(
-    r"(?:^|[{,])\s{0,99}[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:"
-    r"|(?:^|[{,])\s{0,99}\"[^\"]{0,99}\\[^\"]{0,99}\"\s{0,9}:"  # a key written with escapes
+GRANT_KEY = (
+    r"\s{0,99}(?:[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:"
+    r"|\"[^\"]{0,99}\\[^\"]{0,99}\"\s{0,9}:"  # a key written with escapes
+    r"|\?\s|[!&]\S{1,99}\s)"  # YAML's explicit, tagged and anchored keys, which nobody needs here
 )
+FRONTMATTER_GRANT = re.compile("^" + GRANT_KEY)
+FLOW_GRANT = re.compile("(?:^|[{,])" + GRANT_KEY)  # for frontmatter written as {key: value}
+ANY_SHELL = re.compile(r"\bBash\b(?:\([\s*:]{0,9}\)|(?!\())")
 
 
 def packages(args, runner):
@@ -229,7 +235,9 @@ def logical_lines(text):
 def frontmatter(text):
     """The lines of the frontmatter block, or [] without one."""
     block = FRONTMATTER.match(text)
-    return textwrap.dedent(block[1].replace("\r", "")).rstrip().split("\n") if block and block[1].strip() else []
+    if not block or not block[1].strip():
+        return []
+    return textwrap.dedent(re.sub(r"\r\n?", "\n", block[1])).rstrip().split("\n")
 
 
 def located(pattern, text):
@@ -254,21 +262,28 @@ def is_described(rel):
 def markdown_checks(text):
     """(check, line number, text, position) for shell and tool grants in a skill, agent or command."""
     grants, grant = [], None
-    for number, line in enumerate(frontmatter(text), 2):
+    block = frontmatter(text)
+    is_grant = FLOW_GRANT if any(line.lstrip().startswith("{") for line in block) else FRONTMATTER_GRANT
+    for number, line in enumerate(block, 2):
         if grant and (not line or line[0] in " \t-#"):  # nested under the key, so part of the grant
             grant[1] += " " + line.strip()
             continue
         if grant:
             grants.append(grant)
-        grant = [number, line.strip()] if FRONTMATTER_GRANT.search(line) else None
+        grant = [number, line.strip()] if is_grant.search(line) else None
     for number, line in [*grants, grant] if grant else grants:
-        yield "tool-grant", number, line, max(0, line.find("Bash"))  # the grant that matters most
+        broadest = ANY_SHELL.search(line)
+        yield "tool-grant", number, line, broadest.start() if broadest else max(0, line.find("Bash"))
     lines = text.split("\n")
     shown = [line.strip() for line in lines]
+    indents = [len(line) - len(line.lstrip()) for line in lines]
     for pattern in (INLINE_SHELL, SHELL_FENCE):
+        last = (0, 0)
         for number, at, command in located(pattern, text):
-            at -= len(lines[number - 1]) - len(lines[number - 1].lstrip())
-            yield "inline-shell", number, shown[number - 1], max(0, at)
+            at = max(0, at - indents[number - 1])
+            if number != last[0] or at - last[1] > EXCERPT_CHARS // 2:  # else the last excerpt shows it
+                last = (number, at)
+                yield "inline-shell", number, shown[number - 1], at
             for more in range(1, command.removesuffix("```").rstrip().count("\n") + 1):
                 yield "inline-shell", number + more, shown[number + more - 1], 0
 
@@ -440,7 +455,7 @@ def scan(root, inspected):
         if reason in ("archive", "binary"):  # random bytes often decode to invisible characters
             hits = [hit for hit in hits if hit[0] != "hidden-unicode"]
         if extension == ".md":
-            hits = [*hits, *markdown_checks(text)]
+            hits = [*hits, *markdown_checks(text[:OVERSIZED_BYTES])]
         is_prose = not text.startswith("#!") and (
             extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
         )
@@ -453,6 +468,11 @@ def scan(root, inspected):
             host = hosts.setdefault(name, {"files": set(), "in_code": False})
             host["files"].add(rel)
             host["in_code"] |= name in in_code
+    for rel in digests:
+        if match := SHELL_IN_NAME.search(rel):
+            findings.append(("shell-in-name", rel, 0, rel, match.start()))
+        if CONTROL.search(rel):  # a list with one path per line cannot hold it
+            unreviewable[rel] = "control-in-name"
     return {
         "findings": findings,
         "hosts": hosts,
@@ -534,12 +554,12 @@ def main():
     parser.add_argument("root", help="plugin directory to scan")
     parser.add_argument("--base", help="older copy of the same plugin; report only what is new")
     args = parser.parse_args()
-    for path in filter(None, (args.root, args.base)):
-        if not os.path.isdir(path):
+    for path in (args.root, args.base):
+        if path is not None and not os.path.isdir(path):
             parser.error(f"not a directory: {path}")
     inspected = {}
     result = scan(args.root, inspected)
-    changed = only_new(result, scan(args.base, inspected)) if args.base else None
+    changed = only_new(result, scan(args.base, inspected)) if args.base is not None else None
     output = report(result)
     if changed:
         output["changed"] = {kind: [visible(rel) for rel in rels] for kind, rels in changed.items()}

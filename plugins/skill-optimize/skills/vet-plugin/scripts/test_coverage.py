@@ -55,6 +55,12 @@ class Coverage(unittest.TestCase):
         names = ["a\u200bb.sh", "a<U+200B>b.sh"]
         self.assertEqual(self.missing(names, names[:1]), ["a<U+200B>b.sh"])
 
+    def test_names_with_line_breaks_are_never_covered(self):
+        unreviewable = [("run.sh<U+000A>README.md", "control-in-name")]
+        names = ["run.sh", "README.md"]
+        self.assertEqual(self.missing(names, names, unreviewable), ["run.sh<U+000A>README.md"])
+        self.assertEqual(self.missing([*names, "run.sh\rREADME.md"], names), ["run.sh<U+000D>README.md"])
+
     def test_empty_must_review_list_is_an_error(self):
         self.assertEqual(self.run_cli(["", " "], []).returncode, 2)
 

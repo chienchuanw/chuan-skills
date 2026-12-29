@@ -20,8 +20,8 @@ PAGEABLE = {"oversized", "long-lines"}  # a reviewer can still read these in ful
 
 
 def read_paths(path):
-    with open(path, encoding="utf-8") as f:
-        return {os.path.normpath(line.rstrip("\r\n")) for line in f if line.strip()}
+    with open(path, encoding="utf-8", newline="\n") as f:  # a carriage return can be part of a name
+        return {os.path.normpath(line.removesuffix("\n")) for line in f if line.strip()}
 
 
 def main():
@@ -37,7 +37,9 @@ def main():
     reviewed = set(map(visible, read_paths(sys.argv[3])))
     unreadable = {entry["path"] for entry in unreviewable if entry["reason"] not in PAGEABLE}
     ambiguous = {path for path, names in must.items() if names > 1}  # two files shown the same way
-    for path in sorted(must.keys() - (reviewed - unreadable - ambiguous)):
+    # A line break splits a name into other names, so such a file is reported wherever it is.
+    unlistable = {entry["path"] for entry in unreviewable if entry["reason"] == "control-in-name"}
+    for path in sorted(unlistable | must.keys() - (reviewed - unreadable - ambiguous)):
         print(path)
 
 
