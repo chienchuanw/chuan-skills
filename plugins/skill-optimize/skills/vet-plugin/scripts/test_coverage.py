@@ -43,6 +43,9 @@ class Coverage(unittest.TestCase):
         name = "a\u200bb.wasm"
         self.assertEqual(self.missing([name], [name], [("a<U+200B>b.wasm", "binary")]), ["a<U+200B>b.wasm"])
 
+    def test_names_that_differ_by_a_space_are_different_files(self):
+        self.assertEqual(self.missing(["a.sh", "a.sh "], ["a.sh"]), ["a.sh "])
+
     def test_empty_must_review_list_is_an_error(self):
         self.assertEqual(self.run_cli(["", " "], []).returncode, 2)
 

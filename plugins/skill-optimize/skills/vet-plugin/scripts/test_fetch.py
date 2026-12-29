@@ -82,6 +82,9 @@ class Fetch(unittest.TestCase):
     def test_refuses_an_option_as_commit(self):
         self.assertEqual(self.fetch(URL, self.dest, "--upload-pack=id").returncode, 2)
 
+    def test_refuses_an_empty_commit(self):
+        self.assertEqual(self.fetch(URL, self.dest, "").returncode, 2)
+
     def test_refuses_an_existing_directory(self):
         os.makedirs(self.dest)
         self.assertEqual(self.fetch(URL, self.dest).returncode, 2)

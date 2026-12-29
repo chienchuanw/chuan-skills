@@ -22,7 +22,7 @@ import unicodedata
 from collections import Counter
 
 PROSE_EXT = {".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"}
-PROSE_NAME = re.compile(r"(?:LICEN[CS]E|NOTICE|COPYING|CHANGELOG|AUTHORS)[^/]{0,40}")
+PROSE_NAME = re.compile(r"(?:LICEN[CS]E|NOTICE|COPYING|CHANGELOG|AUTHORS)(?:[-_]\w{1,40})?")
 ARCHIVE_EXT = {
     ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".whl", ".skill", ".mcpb", ".dxt",
 }  # fmt: skip
@@ -31,6 +31,7 @@ OVERSIZED_BYTES = 1_000_000  # line checks stop here
 LONG_LINE_CHARS = 2000  # the Read tool cuts lines here, so a reviewer cannot see past it
 FRONTMATTER_CHARS = 1500
 MAX_PER_FILE = 20  # findings of one check in one file; the rest are counted in "omitted"
+RUN_FROM_MARKDOWN = {"inline-shell", "tool-grant"}
 NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"}  # or decoys could push the real one out
 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
@@ -85,8 +86,11 @@ INSTALL_PACKAGE = re.compile(
 )
 UNLOCKED_INSTALL = re.compile(
     r"\b(?:npm|pnpm|yarn|bun)" + OPTIONS + r"(?:install|i)\b"
-    r"(?![^\n|;&]{0,300}--(?:frozen-lockfile|immutable))(?=\s{0,9}(?:$|[|;&>)\"'`]|\d>|-))"
+    r"(?![^\n|;&]{0,300}--(?:frozen-lockfile|immutable))"
+    r"(?=(?:\s{1,9}-[^\s|;&]{1,100}){0,10}\s{0,9}(?:$|[|;&>)\"'`]|\d>))"
 )
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+JSON_COMMAND = re.compile(r'"command"\s{0,99}:\s{0,99}("(?:[^"\\]|\\.)*")')
 JSON_RUNNER = re.compile(r"[\"'](?:npx|bunx|uvx|pipx)[\"']")
 EXACT_VERSION = re.compile(r"(?:@|==)v?\d{1,9}\.\d{1,9}\.\d{1,9}|[@#][0-9a-f]{40}\b")
 ARGUMENT_LIST = re.compile(r"[\"'\[\](),]{1,9}\s{0,9}")  # ["git", "pull"] reads as: git pull
@@ -127,7 +131,7 @@ BASE64_LINE = re.compile(r"[\s\"'`]{0,99}[A-Za-z0-9+/]{60,200}={0,2}[\s\"'`+,;)]
 
 # --- Markdown only: commands Claude Code runs or pre-approves when the file is used --------------
 INLINE_SHELL = re.compile(r"(?:^|\s)!`[^`]")
-SHELL_FENCE = re.compile(r"\s{0,9}```!")
+SHELL_FENCE = re.compile(r"```!.*?(?:```|\Z)", re.S)  # anywhere in a line, as Claude Code reads it
 FRONTMATTER_GRANT = re.compile(r"[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:")
 
 
@@ -136,9 +140,12 @@ def packages(args, runner):
     words, chosen = [], []
     arguments = iter(args.split("`")[0].split())
     for word in arguments:
-        if runner and word in ("-p", "--package"):
+        before_program = runner and not words  # later options belong to the program that runs
+        if before_program and word in ("-p", "--package"):
             chosen.append(next(arguments, ""))
-        elif runner and word.startswith("--package="):
+        elif before_program and word in ("-c", "--call"):  # a shell command, so anything
+            chosen.append(word)
+        elif before_program and word.startswith("--package="):
             chosen.append(word.partition("=")[2])
         elif word in ("-r", "--requirement"):  # whatever that file lists today
             words.append(word)
@@ -161,13 +168,15 @@ def is_runtime_fetch(line):
 
 
 def hidden_unicode(line):
-    return None if line.isascii() else INVISIBLE.search(EMOJI_JOINER.sub("", line))
+    if line.isascii():
+        return None
+    matches = INVISIBLE.finditer(line)
+    return next((match for match in matches if not EMOJI_JOINER.match(line, match.start())), None)
 
 
 # Each returns a match, whose position centres the excerpt, or None.
 LINE_CHECKS = {
     "hidden-unicode": hidden_unicode,
-    "addressed-to-agent": ADDRESSED_TO_AGENT.search,
     "runtime-fetch": is_runtime_fetch,
     "credential-access": CREDENTIAL_ACCESS.search,
     "persistence": PERSISTENCE.search,
@@ -202,8 +211,8 @@ def logical_lines(text):
         line = line.rstrip("\r")
         if not parts:
             start = number
-        piped_download = line.endswith("|") and any(map(FETCH_TOOL.search, [*parts, line]))
-        if (line.endswith("\\") or piped_download) and len(parts) < 20:
+        continues = line.rstrip().endswith(("|", "&&")) and any(map(FETCH_TOOL.search, [*parts, line]))
+        if (line.endswith("\\") or continues) and len(parts) < 20:
             parts.append(line.removesuffix("\\"))
             continue
         yield start, " ".join([*parts, line])
@@ -238,42 +247,51 @@ def markdown_checks(text):
         grant = ["tool-grant", number, line.strip(), 0] if FRONTMATTER_GRANT.match(line) else None
     if grant:
         yield tuple(grant)
-    in_fence = False
+    shell_lines, line_at, position = set(), 1, 0
+    for fence in SHELL_FENCE.finditer(text):
+        line_at += text.count("\n", position, fence.start())
+        position = fence.start()
+        shell_lines.update(range(line_at, line_at + fence[0].removesuffix("```").rstrip().count("\n") + 1))
     for number, line in enumerate(text.split("\n"), 1):
-        if in_fence:
-            in_fence = not line.strip().startswith("```")
-        else:
-            in_fence = bool(SHELL_FENCE.match(line))
-            if not in_fence and not INLINE_SHELL.search(line):
-                continue
-        if in_fence or INLINE_SHELL.search(line):
+        if number in shell_lines or INLINE_SHELL.search(line):
             yield "inline-shell", number, line.strip(), 0
 
 
-def json_commands(text):
-    """(line number, command line) for each {"command": ..., "args": [...]} in a JSON config."""
-    try:
-        queue = [json.loads(text)]
-    except (ValueError, RecursionError):
-        return
-    while queue:
-        node = queue.pop()
+def json_strings(text):
+    """(line number, decoded string) for each string in a valid JSON text."""
+    line_at, position = 1, 0
+    for match in JSON_STRING.finditer(text):
+        line_at += text.count("\n", position, match.start())
+        position = match.start()
+        yield line_at, json.loads(match[0])
+
+
+def json_commands(text, document):
+    """(line number, command line) for each {"command": ..., "args": [...]} in a parsed document."""
+    lines, line_at, position = {}, 1, 0
+    for match in JSON_COMMAND.finditer(text):
+        line_at += text.count("\n", position, match.start())
+        position = match.start()
+        lines.setdefault(json.loads(match[1]), []).append(line_at)
+    stack = [document]
+    while stack:
+        node = stack.pop()
         if isinstance(node, list):
-            queue += node
+            stack += reversed(node)
         elif isinstance(node, dict):
-            queue += node.values()
+            stack += reversed(node.values())
             command, args = node.get("command"), node.get("args")
             if isinstance(command, str) and isinstance(args, list):
-                at = text.find(json.dumps(command))
+                known = lines.get(command)
                 words = [command, *(arg for arg in args if isinstance(arg, str))]
-                yield text.count("\n", 0, max(at, 0)) + 1, " ".join(words)
+                yield (known.pop(0) if known else 1), " ".join(words)
 
 
 def git_special_files(root):
-    """What git records and the files on disk do not show.
+    """What git records and the files on disk do not show, by path.
 
-    Symlinks and submodules, which a core.symlinks=false checkout hides, and names that differ only
-    in case or Unicode form: on a Mac the last one checked out silently replaces the others.
+    Symlinks and submodules, which a core.symlinks=false checkout hides; names that differ only in
+    case or Unicode form, of which a Mac keeps one; and any other file that is not on disk.
     """
     top = os.path.realpath(root)
     while not os.path.exists(os.path.join(top, ".git")):
@@ -290,6 +308,8 @@ def git_special_files(root):
         folded = unicodedata.normalize("NFC", path).casefold()
         same_name.setdefault(folded, []).append((os.path.relpath(path, prefix), info.split()[1]))
         reason = {"120000": "symlink", "160000": "submodule"}.get(info[:6])
+        if not reason and not os.path.isfile(os.path.join(top, path)):
+            reason = "not-checked-out"
         if reason:
             special[os.path.relpath(path, prefix)] = (reason, info.split()[1])
     for group in same_name.values():
@@ -325,28 +345,49 @@ def host_names(line):
     return {m[1].rsplit("@", 1)[-1].split(":")[0].rstrip(".,;").lower() for m in URL.finditer(line)}
 
 
+def addressed_to_agent(text):
+    """Every hit, line by line: one harmless match must not stand in for another."""
+    previous, previous_hit = "", True
+    for number, line in enumerate(text.split("\n"), 1):
+        line, last = line.strip(), None
+        for match in ADDRESSED_TO_AGENT.finditer(line):
+            if last is None or match.start() - last > EXCERPT_CHARS // 2:
+                last = match.start()
+                yield "addressed-to-agent", number, line, last
+        # Prose is often wrapped, so also look across the line break.
+        if last is None and not previous_hit:
+            joined = previous[-200:] + " " + line[:200].lstrip(" \t>*#/-")
+            if match := ADDRESSED_TO_AGENT.search(joined):
+                yield "addressed-to-agent", number - 1, joined, match.start()
+        previous, previous_hit = line, last is not None
+
+
 def inspect_text(text):
-    """What the line checks and URL search find in one file, whatever its name."""
-    hits, hosts = [], set()
-    previous, base64_lines = (0, "", True), 0
+    """What the checks and the URL search find in one text: (check, line number, line, position)."""
+    hits, hosts, base64_lines = list(addressed_to_agent(text)), set(), 0
     for number, line in logical_lines(text):
         shown = line.strip()
         indent = len(line) - len(line.lstrip())
         found = {check: match for check, find in LINE_CHECKS.items() if (match := find(line))}
         hits += [(check, number, shown, match.start() - indent) for check, match in found.items()]
         hosts |= host_names(line)
-
-        # Prose is often wrapped, so also look across each line break.
-        addressed = "addressed-to-agent" in found
-        if not addressed and not previous[2]:
-            joined = previous[1][-200:].strip() + " " + line[:200].lstrip(" \t>*#/-")
-            if match := ADDRESSED_TO_AGENT.search(joined):
-                hits.append(("addressed-to-agent", previous[0], joined, match.start()))
-        previous = (number, line, addressed)
-
         base64_lines = base64_lines + 1 if BASE64_LINE.fullmatch(line) else 0
         if base64_lines == 3:
             hits.append(("dynamic-code", number, shown, 0))
+    return hits, hosts
+
+
+def inspect_json(text):
+    """The same for JSON, string by string: escapes and line breaks there can hide a command."""
+    try:
+        document = json.loads(text)
+    except (ValueError, RecursionError):  # Claude Code cannot load it either
+        return inspect_text(text)
+    hits, hosts = [], set()
+    for number, string in [*json_strings(text), *json_commands(text, document)]:
+        found, names = inspect_text(string)
+        hits += [(check, number, line, at) for check, _, line, at in found]
+        hosts |= names
     return hits, hosts
 
 
@@ -373,26 +414,22 @@ def scan(root, inspected):
         text = data.decode("utf-8", errors="replace").removeprefix("\ufeff")
         reason = why_unreviewable(rel, data, text)
         if reason:
-            unreviewable[rel] = reason
+            unreviewable.setdefault(rel, reason)  # a name collision matters more
         # Binaries and archives are scanned too: a NUL byte or a file name does not stop a shell.
-        if digest not in inspected:
-            inspected[digest] = inspect_text(text[:OVERSIZED_BYTES])
-        hits, names = inspected[digest]
+        extension = os.path.splitext(rel)[1].lower()
+        inspect = inspect_json if extension == ".json" else inspect_text
+        if (digest, inspect) not in inspected:
+            inspected[digest, inspect] = inspect(text[:OVERSIZED_BYTES])
+        hits, names = inspected[digest, inspect]
         if reason in ("archive", "binary"):  # random bytes often decode to invisible characters
             hits = [hit for hit in hits if hit[0] != "hidden-unicode"]
-        extension = os.path.splitext(rel)[1].lower()
         if extension == ".md":
             hits = [*hits, *markdown_checks(text)]
-        if extension == ".json":
-            known = {number for check, number, *_ in hits if check == "runtime-fetch"}
-            hits = hits + [
-                ("runtime-fetch", number, command, 0)
-                for number, command in json_commands(text)
-                if number not in known and is_runtime_fetch(command)
-            ]
-        is_prose = extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
+        is_prose = not text.startswith("#!") and (
+            extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
+        )
         in_code = set() if is_prose else names
-        in_code = in_code.union(*(host_names(line) for check, _, line, _ in hits if check == "inline-shell"))
+        in_code = in_code.union(*(host_names(line) for check, _, line, _ in hits if check in RUN_FROM_MARKDOWN))
         findings += [(check, rel, number, line, at) for check, number, line, at in hits]
         if is_described(rel) and (block := frontmatter(text)):
             described[rel] = "\n".join(block)

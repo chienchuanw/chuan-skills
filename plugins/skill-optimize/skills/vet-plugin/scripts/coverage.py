@@ -22,7 +22,7 @@ def key(path):
 
 def read_paths(path):
     with open(path, encoding="utf-8") as f:
-        return {key(line.strip()) for line in f if line.strip()}
+        return {key(line.rstrip("\r\n")) for line in f if line.strip()}
 
 
 def main():
