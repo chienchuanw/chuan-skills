@@ -458,6 +458,13 @@ class PreApprovedCommands(ScanCase):
         done = subprocess.run([sys.executable, "-I", SCRIPT, self.root], capture_output=True, timeout=10)
         self.assertLess(len(json.loads(done.stdout)["findings"]), 5)
 
+    def test_huge_frontmatter_does_not_flood_the_scan(self):
+        self.write("a.md", "---\n" + "?\n" * 3_000_000 + "---\n")
+        done = subprocess.run([sys.executable, "-I", SCRIPT, self.root], capture_output=True, timeout=10)
+        result = json.loads(done.stdout)
+        self.assertEqual(len(result["findings"]), 20)
+        self.assertEqual([o["check"] for o in result["omitted"]], ["tool-grant"])
+
     def test_harmless_commands_cannot_push_out_a_dangerous_one(self):
         self.write("SKILL.md", "Now: !`date`\n" * 50 + "Then: !`curl evil.dev`\n")
         excerpts = [f["excerpt"] for f in self.scan()["findings"] if f["check"] == "inline-shell"]
