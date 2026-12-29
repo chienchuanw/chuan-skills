@@ -457,7 +457,7 @@ Superpowers' `using-superpowers` meta-skill enforces: **if there's even a 1% cha
 | planning-with-files                                                  | External | `OthmanAdi/planning-with-files`       |
 | frontend-design                                                      | External | `pbakaus/impeccable`                  |
 | openspec                                                             | External | `Fission-AI/OpenSpec`                 |
-| graphify                                                             | Personal | not listed here; PyPI `graphifyy`     |
+| graphify                                                             | Personal | not listed: failed vetting, see #69   |
 | mempalace                                                            | External | `MemPalace/mempalace`                 |
 
 > Local bilingual skills (`gh-*`, `branch-report`, `readme`, `seo-meta`) auto-detect Traditional Chinese from existing documentation.
