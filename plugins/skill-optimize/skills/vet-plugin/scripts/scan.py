@@ -8,7 +8,8 @@ With --base, only what is new or changed since the old copy is reported.
 It flags things a reviewer should look at; it does not decide whether they are malicious. The
 patterns cover common spellings only, so no finding never means that a file is harmless.
 It never runs, imports or follows anything inside the plugin. Regexes use bounded repeats and only
-the first OVERSIZED_BYTES of a file are checked, which limits how long a crafted file can take.
+the first OVERSIZED_BYTES of a file (and all of its frontmatter) are checked, which limits how long a
+crafted file can take.
 """
 
 import argparse
@@ -33,7 +34,7 @@ LONG_LINE_CHARS = 2000  # the Read tool cuts lines here, so a reviewer cannot se
 FRONTMATTER_CHARS = 1500
 MAX_PER_FILE = 20  # findings of one check in one file; the rest are counted in "omitted"
 RUN_FROM_MARKDOWN = {"inline-shell", "tool-grant"}
-NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode", "inline-shell"}  # or decoys could hide the real one
+NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"} | RUN_FROM_MARKDOWN  # or decoys could hide the real one
 SHELL_IN_NAME = re.compile(r"[$<>]\(|[`;|]|&&")  # runs a command when the name is pasted into a shell
 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
@@ -135,13 +136,10 @@ BASE64_LINE = re.compile(r"[\s\"'`]{0,99}[A-Za-z0-9+/]{60,200}={0,2}[\s\"'`+,;)]
 INLINE_SHELL = re.compile(r"(?<!\S)!`[^`]+`")  # may span lines
 SHELL_FENCE = re.compile(r"```!.*?(?:```|\Z)", re.S)  # anywhere in a line, as Claude Code reads it
 FRONTMATTER = re.compile(r"---[^\S\n]*\n(.*?)---", re.S)  # Claude Code stops at the first ---, wherever it is
-GRANT_KEY = (
-    r"\s{0,99}(?:[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:"
-    r"|\"[^\"]{0,99}\\[^\"]{0,99}\"\s{0,9}:"  # a key written with escapes
-    r"|\?(?:\s|$)|<<\s{0,9}:|[!&*]\S{1,99}(?:\s|$))"  # rare YAML: explicit, merged, tagged, anchored, alias keys
-)
-FRONTMATTER_GRANT = re.compile("^" + GRANT_KEY)
-FLOW_GRANT = re.compile("(?:^|[{,])" + GRANT_KEY)  # for frontmatter written as {key: value}
+GRANT_KEY = r"[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:"
+# YAML that can spell such a key differently: escapes, explicit, merged, tagged, anchored and alias keys.
+RARE_KEY = r"(?:\"[^\"]{0,99}\\[^\"]{0,99}\"\s{0,9}:|\?(?:\s|$)|<<\s{0,9}:|[!&*]\S{1,99}(?:\s|$))"
+IN_FLOW = r"(?:^|[{,])\s{0,99}"  # for frontmatter written as {key: value}
 ANY_SHELL = re.compile(r"\bBash\b(?:\([\s*:]{0,9}\)|(?!\())")
 
 
@@ -236,7 +234,7 @@ def frontmatter(text):
     block = FRONTMATTER.match(text)
     if not block or not block[1].strip():
         return []
-    return textwrap.dedent(re.sub(r"\r\n?", "\n", block[1][:OVERSIZED_BYTES])).rstrip().split("\n")
+    return textwrap.dedent(re.sub(r"\r\n?", "\n", block[1])).rstrip().split("\n")
 
 
 def located(pattern, text):
@@ -260,18 +258,26 @@ def is_described(rel):
 
 def markdown_checks(text):
     """(check, line number, text, position) for shell and tool grants in a skill, agent or command."""
-    grants, grant = [], None
     block = frontmatter(text)
-    is_grant = FLOW_GRANT if any(line.lstrip().startswith("{") for line in block) else FRONTMATTER_GRANT
+    start = IN_FLOW if any(line.lstrip().startswith("{") for line in block) else "^"
+    is_grant, is_rare = re.compile(start + GRANT_KEY), re.compile(start + RARE_KEY)
+    grants, rare, nested = [], [], None
     for number, line in enumerate(block, 2):
-        if grant and (not line or line[0] in " \t-#:"):  # nested under the key, so part of the grant
-            grant[1].append(line.strip())
+        key = line.strip()
+        if nested and (not line or line[0] in " \t-#:") and not is_grant.search(key):
+            nested.append(key)  # part of the grant above
             continue
-        if grant:
-            grants.append(grant)
-        grant = [number, [line.strip()]] if is_grant.search(line) else None
-    for number, parts in [*grants, grant] if grant else grants:
-        line = " ".join(parts)
+        nested = [key]
+        if is_grant.search(key):
+            grants.append((number, nested))
+        elif is_rare.search(key):
+            rare.append((number, nested))
+        else:
+            nested = None
+    # One rare key is enough to send a reviewer to the file; a crafted file can hold millions.
+    rare = [(number, " ".join(parts)) for number, parts in rare]
+    rare = [grant for grant in rare if "Bash" in grant[1]][:1] or rare[:1]
+    for number, line in sorted([(number, " ".join(parts)) for number, parts in grants] + rare):
         broadest = ANY_SHELL.search(line)
         yield "tool-grant", number, line, broadest.start() if broadest else max(0, line.find("Bash"))
     text = text[:OVERSIZED_BYTES]
