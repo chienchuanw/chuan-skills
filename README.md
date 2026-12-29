@@ -39,7 +39,7 @@ Local plugins are organized into **domain bundles** -- each plugin groups the sk
 
 > Vault-bound personal skills (`daily-*`, `gmail-helper`, `end-of-day`, `read-article`, `watch-video`, `learning-coach`, `portfolio-*`, `spend-audit`, `nutritionist`) moved on 2026-10-18 to the Mind vault repo (`chienchuanw/Mind`, `.claude/skills/`), next to the data they read and write. Only vault-independent skills live here.
 
-> `gma2` is a hardware-specific bundle -- it drives a specific grandMA2 console through the companion `gma2-mcp` server -- not drop-in reusable yet. A few more external references (`understand-anything`, `impeccable`, `openspec`, `mattpocock-skills`, `find-skills`) are registered in `marketplace.json`.
+> `gma2` is a hardware-specific bundle -- it drives a specific grandMA2 console through the companion `gma2-mcp` server -- not drop-in reusable yet. A few more external references (`understand-anything`, `impeccable`, `openspec`, `mattpocock-skills`, `find-skills`, `web-animation-skills`) are registered in `marketplace.json`.
 
 Local plugins keep their skill definitions under `plugins/<bundle>/skills/<skill>/`. External plugins reference an upstream repository in `marketplace.json`.
 

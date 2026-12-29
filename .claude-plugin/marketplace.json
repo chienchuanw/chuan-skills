@@ -125,6 +125,14 @@
         "source": "url",
         "url": "https://github.com/heptameta/heptabase-cli-skills.git"
       }
+    },
+    {
+      "name": "web-animation-skills",
+      "description": "Web animation skills — GSAP, SVG, Lottie, ASCII, glassmorphism, micro-interactions, page transitions, 60fps performance, and reduced-motion accessibility (iart.ai) — external reference",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/iart-ai/web-animation-skills.git"
+      }
     }
   ]
 }

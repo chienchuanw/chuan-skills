@@ -53,6 +53,7 @@ Local plugins are organized into **domain bundles** — each plugin groups the s
 | mattpocock-skills | external | — | Reference: Matt Pocock's engineering skills (diagnose, grill-me, handoff, to-prd, …) |
 | find-skills    | external | — | Reference: discover and install agent skills (Vercel Labs) |
 | heptabase      | external | — | Heptabase's official CLI skills: manage notes, journals, tags, cards, files, whiteboards, goals, courses, lessons via the Heptabase CLI |
+| web-animation-skills | external | — | Reference: web animation skills — GSAP, SVG, Lottie, ASCII, glassmorphism, micro-interactions, page transitions, 60fps performance, reduced-motion accessibility (iart.ai) |
 
 > The marketplace also registers a few other external references (`understand-anything`, `planning-with-files`, `impeccable`, `openspec`) — see `marketplace.json` for the full list.
 
