@@ -11,10 +11,10 @@ set -euo pipefail
 die() { echo "fetch.sh: $1" >&2; exit 2; }
 
 [ $# -ge 2 ] || die "usage: fetch.sh <url> <new-directory> [commit]"
-url=$1 dest=$2 commit=${3:-HEAD}
+url=$1 dest=$2 commit=${3-HEAD}
 
 case $url in https://* | git@*) ;; *) die "only https:// and git@ URLs are accepted: $url" ;; esac
-case $commit in -*) die "not a commit: $commit" ;; esac
+case $commit in "" | -*) die "not a commit: '$commit'" ;; esac
 [ ! -e "$dest" ] || die "already exists: $dest"
 
 export GIT_LFS_SKIP_SMUDGE=1 GIT_TERMINAL_PROMPT=0
