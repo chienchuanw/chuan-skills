@@ -82,7 +82,7 @@ Without a `marketplace.json`, the root is the clone, or the path the user gave. 
 ```bash
 python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" > "$WORK/scan.json"
 python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" --base "$OLD_ROOT" > "$WORK/diff.json"   # upgrade only
-cp -R "$ROOT" "$WORK/check" && rm -f "$WORK/check/.claude-plugin/marketplace.json"
+rm -rf "$WORK/check" && cp -R "$ROOT" "$WORK/check" && rm -f "$WORK/check/.claude-plugin/marketplace.json"
 claude plugin validate --json "$WORK/check" > "$WORK/validate.json"
 jq '{success, has_provides: has("provides"), provides, runs, hosts}' "$WORK/validate.json"
 ```
@@ -93,14 +93,18 @@ A repo of thousands of files can take a minute to scan; give the command a timeo
 the copy may need a manifest:
 
 - `has_provides` is false → Claude Code is older than 2.1.326. Ask the user to update, and stop.
-- The clone has no `.claude-plugin/plugin.json` → write one in the copy with `"name": "vetting"` plus any
-  component fields noted in Step 3, and validate again.
+- The clone has no `.claude-plugin/plugin.json` → write one in the copy with `"name": "vetting"`, and
+  validate again.
+- Step 3 noted component fields → add them to the manifest in the copy, whoever wrote it, and validate again.
 - `provides` is `null` although upstream ships a `plugin.json` → its manifest is broken. That is a manifest
   error, not a reason to replace the file.
 
 `provides` cannot see through symlinks, because the clone has them as plain text files holding the target
-path. For each `symlink` in `unreviewable` that sits at or above a component, read its target: inside the
-clone, the target is a loaded component too; outside the clone, that is a `critical` finding.
+path. For each `symlink` in `unreviewable` that sits at or above a component, read its target: inside `$ROOT`,
+the target is a loaded component too; outside the clone, that is a `critical` finding.
+
+Only `$ROOT` gets installed. If a component refers to a file outside it, that file will be missing for users:
+report a `warning`, and do not count the file as reviewed.
 
 Read `jq .summary "$WORK/scan.json"` before any detail, since large repos produce thousands of hits. For an
 upgrade, start from `diff.json` instead: it holds only what is new, plus `changed`.
@@ -108,10 +112,10 @@ upgrade, start from `diff.json` instead: it holds only what is new, plus `change
 | `scan.json` key | Meaning |
 |---|---|
 | `summary` | True totals per check and per unreviewable reason, and the hosts that code mentions |
-| `findings` | Lines worth a look, with `check`, `path`, `line`, `excerpt`. Not verdicts |
+| `findings` | Lines worth a look, with `check`, `path`, `line`, `excerpt`. Hints, not verdicts: the patterns cover common spellings, so a file without findings still has to be read |
 | `omitted` | Hits beyond 20 for one check in one file |
-| `unreviewable` | Binary, archive, symlink, submodule, Git LFS pointer, oversized, or lines too long for `Read` |
-| `hosts` | Every host in a URL; `in_code` is true unless only prose mentions it |
+| `unreviewable` | Binary, archive, symlink, submodule, Git LFS pointer, oversized, lines too long for `Read`, or names that collide on a Mac disk so that one hides the other |
+| `hosts` | Every host in a URL; `in_code` is true unless only prose mentions it. A bare host, as in `curl evil.dev/x`, is not listed |
 | `described` | Frontmatter of skills, agents and commands, with its size |
 | `changed` | `diff.json` only: files added, modified, removed |
 
@@ -123,7 +127,7 @@ path per line, relative to `$ROOT`). Use `find`, not memory, to list what is ins
 1. Hook, MCP, LSP, monitor and mod definitions, `bin/`, and the scripts they call
 2. Everything inside the directory of each loaded skill, and each loaded agent and command file
 3. The README, because its claims are what behaviour is compared with
-4. Code elsewhere in the clone that any of these run or build, such as a shared `packages/` directory
+4. Code elsewhere under `$ROOT` that any of these run or build, such as a `packages/` directory
 
 Leave out files that are in no loaded component. For an upgrade, keep all of item 1, even unchanged files,
 because a one-line change can start running a script that was dormant before. From items 2 to 4 keep added
@@ -138,12 +142,11 @@ order and let the rest be reported as not reviewed.
 If that agent type is unavailable, stop and ask the user to update and reload the `skill-optimize` plugin.
 Do not substitute an agent that has a shell.
 
-Then save every path from the agents' `reviewed` lists to `$WORK/reviewed.txt` and compare. Whatever this
-prints is **not reviewed**, whatever the agents say:
+Then save every path from the agents' `reviewed` lists to `$WORK/reviewed.txt`. Whatever this prints is
+**not reviewed**, whatever the agents say:
 
 ```bash
-jq -r '.unreviewable[] | select(.reason | IN("oversized", "long-lines") | not) | .path' "$WORK/scan.json" > "$WORK/unreadable.txt"
-comm -23 <(sort -u "$WORK/must.txt") <(sort -u "$WORK/reviewed.txt" | grep -vxFf "$WORK/unreadable.txt")
+python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/coverage.py" "$WORK/scan.json" "$WORK/must.txt" "$WORK/reviewed.txt"
 ```
 
 An `oversized` or `long-lines` file counts as reviewed only if the agent says it paged through all of it.
@@ -172,8 +175,8 @@ The first row that matches decides. Do not soften it because the author is well 
 
 | Verdict | When |
 |---|---|
-| **BLOCK** | A `critical` finding you confirmed by its evidence, manifest errors, or nothing loads |
-| **REVIEW** | Anything runs automatically; any `warning`; code fetched at run time; trigger overlap; archived or moved repo; hidden Unicode in a loaded file; a symlink, submodule or Git LFS pointer in a loaded component; or any must-review file not reviewed |
+| **BLOCK** | A `critical` finding you confirmed by its evidence; a component that runs automatically and downloads and runs unpinned code without the README saying so; manifest errors; or nothing loads |
+| **REVIEW** | Anything runs automatically; any `warning`; code fetched at run time; trigger overlap; archived or moved repo; hidden Unicode in a loaded file; a symlink, submodule, Git LFS pointer or name collision in a loaded component; or any must-review file not reviewed |
 | **PASS** | None of the above |
 
 To confirm a `critical` finding, look at the `scan.json` excerpt or print just the cited lines with
@@ -214,7 +217,7 @@ Follow the user's branch and PR rules before editing. Write the full 40-characte
 ```
 
 For a subdirectory: `{ "source": "git-subdir", "url": "...", "path": "plugins/foo", "sha": "..." }`. If Step 3
-noted component fields, repeat them in the entry with `"strict": false`.
+noted component fields, repeat them in the entry, together with upstream's `strict` value if it has one.
 
 Write the description yourself; do not paste the upstream one. Keep the entry's name equal to the
 plugin's own `name`. For a new plugin, update the plugin tables in `README.md` and `CLAUDE.md`. Then run

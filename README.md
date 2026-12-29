@@ -175,7 +175,7 @@ Skills may optionally include subdirectories for agents, scripts, reference file
 
 ## Adding an External Plugin
 
-Run `/vet-plugin <owner/repo>` from this repository. It never runs the plugin's code. It reports PASS, REVIEW or BLOCK together with what it could not review, and after you confirm it writes the `marketplace.json` entry with the vetted commit in `sha`. To upgrade later, run `/vet-plugin <entry-name>`; only the changes since the pinned commit are reviewed.
+Run `/vet-plugin <owner/repo>` from this repository. It never runs the plugin's code. It reports PASS, REVIEW or BLOCK together with what it could not review, and after you confirm it writes the `marketplace.json` entry with the vetted commit in `sha`. To upgrade later, run `/vet-plugin <entry-name>`; it reviews the changes since the pinned commit, plus everything that runs automatically.
 
 A PASS means nothing was found in what was reviewed, not that the plugin is proven safe.
 
