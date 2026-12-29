@@ -28,7 +28,7 @@
     },
     {
       "name": "skill-optimize",
-      "description": "Skill-authoring meta-tools: gotcha-capture (document pitfalls into a skill) and skill-benchmark (score and improve skill quality)",
+      "description": "Skill meta-tools: gotcha-capture (document pitfalls into a skill), skill-benchmark (score and improve skill quality), and vet-plugin (security and usability check of a third-party plugin before listing it, pinned to the vetted commit)",
       "source": "./plugins/skill-optimize",
       "strict": false
     },
