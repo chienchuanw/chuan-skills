@@ -10,7 +10,7 @@ Skills tagged **⚡ auto** are fired automatically by the superpowers `using-sup
 
 | When you want to...                           | Use                                                      |
 |-----------------------------------------------|----------------------------------------------------------|
-| Understand a new codebase                     | `/understand-anything`, `/graphify`                      |
+| Understand a new codebase                     | `/graphify`                                              |
 | Recall prior session knowledge                | `/mempalace search`                                      |
 | Brainstorm a feature before building          | brainstorming ⚡                                          |
 | Write a formal spec                           | `/openspec` (or brainstorming → writing-plans)           |
@@ -67,7 +67,7 @@ flowchart LR
     P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
     P7 -. next feature .-> P1
 
-    P1 -.-> U1["/understand-anything<br/>/graphify<br/>/mempalace search"]
+    P1 -.-> U1["/graphify<br/>/mempalace search"]
     P2 -.-> U2["brainstorming ⚡<br/>/gh-issue<br/>writing-plans"]
     P3 -.-> U3["/gh-dev<br/>TDD ⚡<br/>/commit-msg"]
     P4 -.-> U4["verification ⚡<br/>/pre-push-test"]
@@ -143,7 +143,6 @@ Before writing any code, get a map of the territory.
 
 | Skill                | Command                | When                                              | Auto? |
 |----------------------|------------------------|---------------------------------------------------|-------|
-| understand-anything  | `/understand-anything` | New codebase; want an interactive knowledge graph |       |
 | graphify             | `/graphify`            | Turn code/docs/PDFs into a visual graph           |       |
 | mempalace            | `/mempalace search`    | Recall context from prior sessions                |       |
 | claude-md-improver   | `/claude-md-improver`  | Audit or refresh project CLAUDE.md                |       |
@@ -152,8 +151,7 @@ Before writing any code, get a map of the territory.
 
 ```
 /mempalace search "project X"   # what do I already know?
-/understand-anything            # build knowledge graph
-/graphify                       # visualize architecture
+/graphify                       # build a knowledge graph of the codebase
 /claude-md-improver             # ensure project memory is current
 ```
 
@@ -426,7 +424,6 @@ Superpowers' `using-superpowers` meta-skill enforces: **if there's even a 1% cha
 /seo-meta article.md              # add SEO frontmatter
 
 # Understanding code
-/understand-anything              # interactive knowledge graph
 /graphify                         # visualize codebase
 
 # Memory & learning
@@ -457,7 +454,6 @@ Superpowers' `using-superpowers` meta-skill enforces: **if there's even a 1% cha
 | model-advisor, auto-integrate, ui-visual-gate, handoff-prompt        | Local    | `plugins/dev/`                        |
 | brainstorming, writing-plans, executing-plans, TDD, debugging, …    | External | `obra/superpowers`                    |
 | skill-creator, writing-skills                                        | External | `anthropics/skills`                   |
-| understand-anything                                                  | External | `Lum1104/Understand-Anything`         |
 | planning-with-files                                                  | External | `OthmanAdi/planning-with-files`       |
 | frontend-design                                                      | External | `pbakaus/impeccable`                  |
 | openspec                                                             | External | `Fission-AI/OpenSpec`                 |
