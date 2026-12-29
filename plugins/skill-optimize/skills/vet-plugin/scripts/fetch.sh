@@ -18,8 +18,9 @@ case $commit in -*) die "not a commit: $commit" ;; esac
 [ ! -e "$dest" ] || die "already exists: $dest"
 
 export GIT_LFS_SKIP_SMUDGE=1 GIT_TERMINAL_PROMPT=0
-git clone -q --no-checkout --no-recurse-submodules --filter=blob:none \
-  -c core.symlinks=false -c core.hooksPath=/dev/null -- "$url" "$dest"
-git -C "$dest" fetch -q origin "$commit"
+git init -q -- "$dest"
+git -C "$dest" config core.symlinks false
+git -C "$dest" config core.hooksPath /dev/null
+git -C "$dest" fetch -q --depth 1 --no-tags --no-recurse-submodules -- "$url" "$commit"
 git -C "$dest" checkout -q --detach FETCH_HEAD
 git -C "$dest" rev-parse HEAD

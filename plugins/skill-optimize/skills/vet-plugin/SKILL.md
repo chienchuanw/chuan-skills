@@ -78,20 +78,16 @@ jq '{success, provides, runs, hosts}' "$WORK/validate.json"
 ```
 
 `provides` lists exactly what Claude Code would load. If it is `null`, the plugin has no manifest: write
-`{"name": "vetting"}` to `$ROOT/.claude-plugin/plugin.json` and validate again (after `scan.py`, so the
-stub is not scanned). If the field is missing altogether, Claude Code is older than 2.1.326: ask the user
+`{"name": "vetting"}` to `$ROOT/.claude-plugin/plugin.json`, validate again, then delete that file so that
+neither the scan nor the reviewer takes it for upstream's. If the field is missing altogether, Claude Code is older than 2.1.326: ask the user
 to update and stop.
 
-Summarise the scan before reading details, since large repos produce thousands of hits:
-
-```bash
-jq '{findings: (.findings | group_by(.check) | map({(.[0].check): length}) | add), omitted: (.omitted | length),
-     unreviewable: (.unreviewable | group_by(.reason) | map({(.[0].reason): length}) | add),
-     code_hosts: [.hosts[] | select(.in_code) | .host], changed: .changed}' "$WORK/scan.json"
-```
+Read `jq .summary "$WORK/scan.json"` before any detail, since large repos produce thousands of hits. For an
+upgrade, also read `jq .changed`.
 
 | `scan.json` key | Meaning |
 |---|---|
+| `summary` | True totals per check and per unreviewable reason, and the hosts that code mentions |
 | `findings` | Lines worth a look, with `check`, `path`, `line`, `excerpt`. Not verdicts |
 | `omitted` | Hits beyond 20 for one check in one file |
 | `unreviewable` | Binary, archive, symlink, submodule, oversized, or lines too long for `Read` |
@@ -101,7 +97,8 @@ jq '{findings: (.findings | group_by(.check) | map({(.[0].check): length}) | add
 
 ## Step 5: Review
 
-Build the **must-review list** from file names, without opening files:
+Build the **must-review list** from file names, without opening files, and save it to `$WORK/must.txt` (one
+path per line, relative to `$ROOT`). Use `find`, not memory, to list what is inside a directory:
 
 1. Hook, MCP, LSP, monitor and mod definitions, `bin/`, and the scripts they call
 2. Everything inside the directory of each loaded skill, and each loaded agent and command file
@@ -111,8 +108,8 @@ Build the **must-review list** from file names, without opening files:
 Leave out files that are in no loaded component. For an upgrade, keep only added and modified files, plus
 the definition of any automatic component that calls a changed file.
 
-Dispatch the `skill-optimize:plugin-reviewer` agent with: the clone path, the plugin's stated purpose, the
-list in that order, and the path to `scan.json`. For an upgrade, add the old clone's path and ask what
+Dispatch the `skill-optimize:plugin-reviewer` agent with: `$ROOT`, the plugin's stated purpose, the
+list in that order (paths relative to `$ROOT`), and the path to `scan.json`. For an upgrade, add the old clone's path and ask what
 the change does. Above roughly 60 files, split the list across up to 4 agents in one message and give
 item 1 to every one of them. If the list is still too long, keep the order and let the rest be reported
 as not reviewed.
@@ -120,7 +117,13 @@ as not reviewed.
 If that agent type is unavailable, stop and ask the user to update and reload the `skill-optimize` plugin.
 Do not substitute an agent that has a shell.
 
-Then compare: every must-review file missing from `reviewed` is **not reviewed**, whatever the agent says.
+Then save every path from the agents' `reviewed` lists to `$WORK/reviewed.txt` and compare. Whatever this
+prints is **not reviewed**, whatever the agents say:
+
+```bash
+comm -23 <(sort -u "$WORK/must.txt") <(sort -u "$WORK/reviewed.txt")
+```
+
 Code that a loaded component runs but nobody read is a must-review file not reviewed, even when it was too
 large to put on the list. Name its directory in the report.
 

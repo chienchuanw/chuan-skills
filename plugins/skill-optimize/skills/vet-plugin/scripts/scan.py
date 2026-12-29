@@ -106,7 +106,7 @@ PERSISTENCE = re.compile(
 DYNAMIC_CODE = re.compile(
     r"(?<![\w.])(?:eval|exec)\s{0,9}\(|\bnew\s{1,9}Function\s{0,9}\(|\beval\s{1,9}[\"'$`(]"
     r"|\batob\s{0,9}\(|\bb(?:64|32|85)decode\b|['\"]base64['\"]|\bbase64\s{1,9}(?:-d|-D|--decode)\b"
-    r"|\b(?:pickle|marshal)\.loads?\b|\b__import__\s{0,9}\(|\bfrombase64string\b"
+    r"|\b(?:pickle|marshal)\.loads?\b|\b__import__\s{0,9}\(|(?i:\bfrombase64string\b)"
     r"|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200}|(?:\\x[0-9a-fA-F]{2}){10}",
 )
 
@@ -125,18 +125,13 @@ def is_runtime_fetch(line):
     if any(p.search(line) for p in (FETCH_AND_RUN, SELF_UPDATE, UNLOCKED_INSTALL, JSON_RUNNER)):
         return True
     # A runner takes one package followed by that program's own arguments.
-    for match in RUN_PACKAGE.finditer(line):
-        if not all(EXACT_VERSION.search(p) for p in packages(match[1])[:1]):
-            return True
-    return any(
-        not EXACT_VERSION.search(p)
-        for match in INSTALL_PACKAGE.finditer(line)
-        for p in packages(match[1])
-    )
+    named = [p for match in RUN_PACKAGE.finditer(line) for p in packages(match[1])[:1]]
+    named += [p for match in INSTALL_PACKAGE.finditer(line) for p in packages(match[1])]
+    return not all(EXACT_VERSION.search(p) for p in named)
 
 
 def has_hidden_unicode(line):
-    return bool(INVISIBLE.search(EMOJI_JOINER.sub("", line)))
+    return not line.isascii() and bool(INVISIBLE.search(EMOJI_JOINER.sub("", line)))
 
 
 LINE_CHECKS = {
@@ -155,7 +150,6 @@ def visible(text):
 
 
 def excerpt(line):
-    line = line.strip()
     return visible(line[:EXCERPT_CHARS]) + ("..." if len(line) > EXCERPT_CHARS else "")
 
 
@@ -183,20 +177,20 @@ def frontmatter(text):
 
 def is_described(rel):
     """Skills, agents and commands: Claude sees their description in every session."""
-    folders = rel.split(os.sep)[:-1]
+    folders = set(rel.split(os.sep)[:-1])
     return os.path.basename(rel) == "SKILL.md" or (
-        rel.endswith(".md") and bool({"agents", "commands"} & set(folders))
+        rel.endswith(".md") and bool({"agents", "commands"} & folders) and "skills" not in folders
     )
 
 
 def markdown_checks(text):
-    """(line number, check, line) for shell and tool grants in a skill, agent or command file."""
+    """(check, line number, line) for shell and tool grants in a skill, agent or command file."""
     for number, line in enumerate(frontmatter(text), 2):
         if FRONTMATTER_GRANT.match(line):
-            yield number, "tool-grant", line
+            yield "tool-grant", number, line.strip()
     for number, line in enumerate(text.split("\n"), 1):
         if INLINE_SHELL.search(line):
-            yield number, "inline-shell", line
+            yield "inline-shell", number, line.strip()
 
 
 def git_special_files(root):
@@ -238,19 +232,22 @@ def inspect_text(text):
     """What the line checks and URL search find in one file, whatever its name."""
     hits, hosts = [], set()
     for number, line in logical_lines(text):
-        hits += [(check, number, line) for check, hit in LINE_CHECKS.items() if hit(line)]
+        hits += [(check, number, line.strip()) for check, hit in LINE_CHECKS.items() if hit(line)]
         for match in URL.finditer(line):
             hosts.add(match[1].rsplit("@", 1)[-1].split(":")[0].rstrip(".,;").lower())
     return hits, hosts
 
 
-def scan(root):
-    """Everything found in one tree. Paths and lines are still raw; report() makes them safe."""
+def scan(root, inspected):
+    """Everything found in one tree. Paths and lines are unescaped; report() makes them safe.
+
+    `inspected` caches results by content digest: plugins often ship the same files once per
+    supported agent, and most files do not change between two versions.
+    """
     findings, hosts, digests, described = [], {}, {}, {}
     special = git_special_files(root)
     unreviewable = {rel: reason for rel, (reason, _) in special.items()}
     digests.update({rel: digest for rel, (_, digest) in special.items()})
-    inspected = {}  # by content: plugins often ship the same files once per supported agent
     for rel, path in walk(root):
         if rel in special:
             continue
@@ -270,11 +267,11 @@ def scan(root):
             inspected[digest] = inspect_text(text)
         hits, names = inspected[digest]
         extension = os.path.splitext(rel)[1].lower()
-        findings += [(check, rel, number, line) for check, number, line in hits]
         if extension == ".md":
-            findings += [(check, rel, number, line) for number, check, line in markdown_checks(text)]
-        if is_described(rel) and frontmatter(text):
-            described[rel] = "\n".join(frontmatter(text))
+            hits = [*hits, *markdown_checks(text)]
+        findings += [(check, rel, number, line) for check, number, line in hits]
+        if is_described(rel) and (block := frontmatter(text)):
+            described[rel] = "\n".join(block)
         for name in names:
             host = hosts.setdefault(name, {"files": set(), "in_code": False})
             host["files"].add(rel)
@@ -290,10 +287,11 @@ def scan(root):
 
 def only_new(new, old):
     """Drop from `new` whatever `old` already had, and return the changed files."""
-    seen = Counter((check, rel, line.strip()) for check, rel, _, line in old["findings"])
+    seen = Counter((check, rel, line) for check, rel, _, line in old["findings"])
     findings = []
     for finding in new["findings"]:
-        key = (finding[0], finding[1], finding[3].strip())
+        check, rel, _, line = finding
+        key = (check, rel, line)
         if seen[key]:
             seen[key] -= 1
         else:
@@ -322,7 +320,13 @@ def report(result):
         count[check, rel] += 1
         if count[check, rel] <= MAX_PER_FILE:
             findings.append({"check": check, "path": visible(rel), "line": number, "excerpt": excerpt(line)})
+    totals = Counter(check for check, *_ in result["findings"])
     return {
+        "summary": {
+            "findings": dict(sorted(totals.items())),
+            "unreviewable": dict(sorted(Counter(result["unreviewable"].values()).items())),
+            "code_hosts": [visible(name) for name, h in sorted(result["hosts"].items()) if h["in_code"]],
+        },
         "findings": findings,
         "omitted": [
             {"check": check, "path": visible(rel), "count": n - MAX_PER_FILE}
@@ -355,8 +359,9 @@ def main():
     for path in filter(None, (args.root, args.base)):
         if not os.path.isdir(path):
             parser.error(f"not a directory: {path}")
-    result = scan(args.root)
-    changed = only_new(result, scan(args.base)) if args.base else None
+    inspected = {}
+    result = scan(args.root, inspected)
+    changed = only_new(result, scan(args.base, inspected)) if args.base else None
     output = report(result)
     if changed:
         output["changed"] = {kind: [visible(rel) for rel in rels] for kind, rels in changed.items()}

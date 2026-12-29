@@ -208,8 +208,9 @@ class DynamicCode(ScanCase):
             "Buffer.from(x, 'base64')\n"
             "base64.b64decode(x)\n"
             "pickle.loads(x)\n"
+            "[Convert]::FromBase64String($x)\n"
         )
-        self.assertEqual(self.hits("dynamic-code", text, "a.js"), [1, 2, 3, 5, 6, 7, 8])
+        self.assertEqual(self.hits("dynamic-code", text, "a.js"), [1, 2, 3, 5, 6, 7, 8, 9])
 
     def test_flags_shell_eval_and_decode(self):
         text = 'eval "$x"\necho a | base64 -d\necho a | base64 --decode\necho evaluate\n'
@@ -240,6 +241,7 @@ class Described(ScanCase):
         self.write("agents/b.md", "---\ndescription: b\n---\n")
         self.write("commands/c.md", "no frontmatter\n")
         self.write("docs/d.md", "---\ndescription: d\n---\n")
+        self.write("skills/a/agents/prompt.md", "---\ndescription: not a plugin agent\n---\n")
         self.assertEqual(
             self.scan()["described"],
             [
@@ -289,13 +291,12 @@ class Unreviewable(ScanCase):
 
     def test_symlink_and_submodule_known_only_to_git(self):
         def git(*args):
-            subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True)
+            command = ["git", "-C", self.root, *args]
+            return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
 
         git("init", "-q")
         self.write("sub/link", "/etc/passwd")
-        blob = subprocess.run(
-            ["git", "-C", self.root, "hash-object", "-w", "sub/link"], capture_output=True, text=True
-        ).stdout.strip()
+        blob = git("hash-object", "-w", "sub/link")
         git("update-index", "--add", "--cacheinfo", f"120000,{blob},sub/link")
         git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/x")
         self.assertEqual(self.reasons(), {"sub/link": "symlink", "vendor/x": "submodule"})
@@ -317,6 +318,17 @@ class Limits(ScanCase):
         self.assertEqual(
             result["omitted"], [{"check": "credential-access", "path": "a.sh", "count": 30}]
         )
+        self.assertEqual(result["summary"]["findings"], {"credential-access": 51})
+
+    def test_summary_counts_unreviewable_files_and_lists_code_hosts(self):
+        self.write("a.bin", b"\x00")
+        self.write("b.bin", b"\x00")
+        self.write("a.py", "https://api.dev")
+        self.write("a.md", "https://docs.dev")
+        self.assertEqual(
+            self.scan()["summary"],
+            {"findings": {}, "unreviewable": {"binary": 2}, "code_hosts": ["api.dev"]},
+        )
 
 
 class Upgrade(ScanCase):
@@ -324,30 +336,33 @@ class Upgrade(ScanCase):
         super().setUp()
         self.old = self.tree("old")
 
+    def upgrade(self):
+        return self.scan("--base", self.old)
+
     def both(self, rel, old, new):
         self.write(rel, old, self.old)
         self.write(rel, new)
 
     def test_reports_only_new_findings_even_when_lines_move(self):
         self.both("a.sh", "eval \"$a\"\n", "\n\neval \"$a\"\nprintenv\n")
-        found = [(f["check"], f["line"]) for f in self.scan("--base", self.old)["findings"]]
+        found = [(f["check"], f["line"]) for f in self.upgrade()["findings"]]
         self.assertEqual(found, [("credential-access", 4)])
 
     def test_a_second_copy_of_an_old_finding_is_new(self):
         self.both("a.sh", "printenv\n", "printenv\nprintenv\n")
-        self.assertEqual(len(self.scan("--base", self.old)["findings"]), 1)
+        self.assertEqual(len(self.upgrade()["findings"]), 1)
 
     def test_change_past_the_excerpt_is_new(self):
         pad = "x " * 150
         self.both("a.sh", f"printenv {pad} a\n", f"printenv {pad} b\n")
-        self.assertEqual(len(self.scan("--base", self.old)["findings"]), 1)
+        self.assertEqual(len(self.upgrade()["findings"]), 1)
 
     def test_lists_changed_files_and_new_hosts(self):
         self.both("same.md", "https://a.dev\n", "https://a.dev\n")
         self.both("edit.md", "x\n", "https://a.dev https://b.dev\n")
         self.write("gone.md", "x\n", self.old)
         self.write("new.bin", b"\x00")
-        result = self.scan("--base", self.old)
+        result = self.upgrade()
         self.assertEqual(
             result["changed"], {"added": ["new.bin"], "modified": ["edit.md"], "removed": ["gone.md"]}
         )
@@ -358,7 +373,7 @@ class Upgrade(ScanCase):
         self.both("a.bin", b"\x00a", b"\x00b")
         self.both("b.bin", b"\x00a", b"\x00a")
         self.assertEqual(
-            self.scan("--base", self.old)["unreviewable"], [{"path": "a.bin", "reason": "binary"}]
+            self.upgrade()["unreviewable"], [{"path": "a.bin", "reason": "binary"}]
         )
 
 
