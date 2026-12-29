@@ -149,6 +149,7 @@ does not end in a newline. Keep the `./`, or a directory called `-delete` become
 
 ```bash
 (cd "$ROOT" && find ./skills/foo ./skills/bar -type f) > "$WORK/must-dirs.txt"   # the directories of loaded components
+touch "$WORK/must-first.txt" "$WORK/must-rest.txt"   # either may have no entries
 awk 1 "$WORK/must-first.txt" "$WORK/must-dirs.txt" "$WORK/must-rest.txt" > "$WORK/must.txt" && wc -l "$WORK/must.txt"
 ```
 
