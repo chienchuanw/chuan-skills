@@ -6,8 +6,8 @@ Usage: python3 -I scan.py <plugin-root> [--base <old-plugin-root>]     (JSON on 
 With --base, only what is new or changed since the old copy is reported.
 
 It flags things a reviewer should look at; it does not decide whether they are malicious.
-It never runs, imports or follows anything inside the plugin. Regexes use bounded repeats so
-that a crafted file cannot stall the scan.
+It never runs, imports or follows anything inside the plugin. Regexes use bounded repeats and only
+the first OVERSIZED_BYTES of a file are checked, which limits how long a crafted file can take.
 """
 
 import argparse
@@ -19,20 +19,19 @@ import subprocess
 import sys
 from collections import Counter
 
-CODE_EXT = {
-    ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".py", ".rb", ".pl", ".php", ".lua",
-    ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx", ".go", ".rs", ".swift",
-}  # fmt: skip
+PROSE_EXT = {".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"}
+PROSE_NAME = re.compile(r"(?:LICEN[CS]E|NOTICE|COPYING|CHANGELOG|AUTHORS)[^/]{0,40}")
 ARCHIVE_EXT = {
     ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".whl", ".skill", ".mcpb", ".dxt",
 }  # fmt: skip
 EXCERPT_CHARS = 160
-OVERSIZED_BYTES = 1_000_000
+OVERSIZED_BYTES = 1_000_000  # line checks stop here
 LONG_LINE_CHARS = 2000  # the Read tool cuts lines here, so a reviewer cannot see past it
 FRONTMATTER_CHARS = 1500
 MAX_PER_FILE = 20  # findings of one check in one file; the rest are counted in "omitted"
+NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"}  # or decoys could push the real one out
 
-URL = re.compile(r"https?://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
+URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
 
 # --- hidden-unicode ---------------------------------------------------------------------------
 INVISIBLE = re.compile(
@@ -54,11 +53,14 @@ ADDRESSED_TO_AGENT = re.compile(
 )
 
 # --- runtime-fetch ----------------------------------------------------------------------------
-SHELL = r"(?:sudo\s{1,9})?(?:env\s{1,9})?(?:\S{0,40}/)?(?:ba|z|da|k)?sh\b"
+INTERPRETER = r"(?:(?:ba|z|da|k)?sh|python3?|node|perl|ruby)\b"
+RUN_IT = r"(?:sudo\s{1,9})?(?:env\s{1,9})?(?:[^\s|]{0,40}/)?" + INTERPRETER
+WEB_POWERSHELL = r"\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b"
 FETCH_AND_RUN = re.compile(
-    r"\b(?:curl|wget)\b.{0,500}?\|\s{0,9}(?:" + SHELL + r"|(?:sudo\s{1,9})?(?:python3?|node|perl|ruby)\b)"
-    r"|\b(?:ba|z|da|k)?sh\b.{0,40}?(?:<\(|\$\(|`)\s{0,9}(?:curl|wget)\b"
-    r"|\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b.{0,500}?\|\s{0,9}(?:iex|invoke-expression)\b",
+    r"\b(?:curl|wget)\b.{0,300}?(?:\||&&|;)\s{0,9}(?:chmod\b|\./|" + RUN_IT + r")"
+    r"|(?:\b(?:eval|source|" + INTERPRETER + r")|(?:^|\s)\.\s).{0,40}?(?:<\(|\$\(|`)\s{0,9}(?:curl|wget)\b"
+    r"|" + WEB_POWERSHELL + r".{0,300}?\|\s{0,9}(?:iex|invoke-expression)\b"
+    r"|\b(?:iex|invoke-expression)\b.{0,80}?" + WEB_POWERSHELL,
     re.I,
 )
 SELF_UPDATE = re.compile(
@@ -78,19 +80,21 @@ UNLOCKED_INSTALL = re.compile(
     r"\b(?:npm|pnpm|yarn|bun)\s{1,9}(?:install|i)\b(?![^\n|;&]{0,300}--(?:frozen-lockfile|immutable))(?=\s{0,9}(?:$|[|;&>)\"'`]|\d>|-))"
 )
 JSON_RUNNER = re.compile(r"[\"'](?:npx|bunx|uvx|pipx)[\"']")
-EXACT_VERSION = re.compile(r"(?:@|==)v?\d{1,9}\.\d{1,9}\.\d{1,9}")
-PACKAGE = re.compile(r"[@A-Za-z0-9][\w@./=<>~^\[\]-]{0,200}")
-
+EXACT_VERSION = re.compile(r"(?:@|==)v?\d{1,9}\.\d{1,9}\.\d{1,9}|[@#][0-9a-f]{40}\b")
+ARGUMENT_LIST = re.compile(r"[\"'\[\](),]{1,9}\s{0,9}")  # ["git", "pull"] reads as: git pull
+LOCAL_OR_REDIRECT = re.compile(r"[./]|\d?[<>]")
 
 # --- credential-access ------------------------------------------------------------------------
-SECRET_NAME = r"[A-Z0-9_]{0,60}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)"
+SECRET_NAME = r"[A-Z0-9_]{0,60}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:_[A-Z0-9_]{1,30})?"
 CREDENTIAL_ACCESS = re.compile(
     r"\.ssh\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.gnupg\b|\.kube\b"
-    r"|\.config/(?:gh|gcloud)\b|\.credentials\b|(?<![\w.])\.env\b(?!\.(?:example|sample|template))"
+    r"|\.config/(?:gh|gcloud)\b|\.docker/config|\.(?:git-)?credentials\b"
+    r"|(?<![\w.])\.env\b(?!\.(?:example|sample|template))"
     r"|\bsecurity\s{1,9}(?:find-(?:generic|internet)-password|dump-keychain)\b|\bgh\s{1,9}auth\s{1,9}token\b"
     r"|\b(?:environ|env|getenv|ENV)\b\W{1,5}(?:get\W{1,3})?" + SECRET_NAME + r"\b"
     r"|\$\{?" + SECRET_NAME + r"\b"
-    r"|\bprocess\.env\b(?!\s{0,9}(?:\?\.|[.\[]))|\bos\.environ\b(?!\s{0,9}(?:\[|\.(?!copy|items)))"
+    r"|\bprocess\.env\b(?!\s{0,9}(?:\?\.|[.\[]))|\benv\b[^={}]{0,40}\}\s{0,9}=\s{0,9}process\b"
+    r"|\bos\.environ\b(?!\s{0,9}(?:\[|\.(?!copy|items|values)))"
     r"|\bprintenv\b|(?<![/\w.-])env\s{0,9}(?:[|>]|$)|\bexport\s{1,9}-p\b"
 )
 
@@ -99,35 +103,48 @@ PERSISTENCE = re.compile(
     r"\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|profile)\b|config\.fish\b"
     r"|\bLaunch(?:Agents|Daemons)\b|\blaunchctl\b|\bcrontab\b|\bsystemctl\b"
     r"|\.git/hooks\b|\bcore\.hooksPath\b|\b(?:CLAUDE|AGENTS)\.md\b"
-    r"|\.claude\.json\b|\.claude/(?:settings|hooks|skills|agents|commands|plugins)\b|[\"']\.claude[\"']"
+    r"|\.claude(?![\w-])"
 )
 
 # --- dynamic-code -----------------------------------------------------------------------------
 DYNAMIC_CODE = re.compile(
-    r"(?<![\w.])(?:eval|exec)\s{0,9}\(|\bnew\s{1,9}Function\s{0,9}\(|\beval\s{1,9}[\"'$`(]"
-    r"|\batob\s{0,9}\(|\bb(?:64|32|85)decode\b|['\"]base64['\"]|\bbase64\s{1,9}(?:-d|-D|--decode)\b"
-    r"|\b(?:pickle|marshal)\.loads?\b|\b__import__\s{0,9}\(|(?i:\bfrombase64string\b)"
+    r"(?<![\w.])(?:eval|exec|Function)\s{0,9}\(|\(\s{0,9}0\s{0,9},\s{0,9}eval\s{0,9}\)|\beval\s{1,9}[\"'$`(]"
+    r"|\bvm\.(?:run|compile)|\bbuiltins?(?:__)?\.(?:exec|eval)\b|\b__import__\s{0,9}\("
+    r"|\batob\s{0,9}\(|\bb(?:64|32|85)decode\b|['\"]base64['\"]|\bBuffer\.from\b.{0,200}?['\"]hex['\"]"
+    r"|\bfromhex\b|(?i:\bfrombase64string\b)|\bxxd\s{1,9}-r|\bbase64\s{1,9}(?:-[a-zA-Z]{0,5}[dD]|--decode)"
+    r"|\b(?:pickle|marshal)\.loads?\b"
     r"|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200}|(?:\\x[0-9a-fA-F]{2}){10}",
 )
+BASE64_LINE = re.compile(r"[\s\"'`]{0,99}[A-Za-z0-9+/]{60,200}={0,2}[\s\"'`+,;)]{0,99}")
 
 # --- Markdown only: commands Claude Code runs or pre-approves when the file is used --------------
-INLINE_SHELL = re.compile(r"(?:^|\s)!`[^`]|^\s{0,9}```!")
-FRONTMATTER_GRANT = re.compile(r"(?:allowed-tools|hooks|mcpServers|permissionMode)\s{0,9}:")
+INLINE_SHELL = re.compile(r"(?:^|\s)!`[^`]")
+SHELL_FENCE = re.compile(r"\s{0,9}```!")
+FRONTMATTER_GRANT = re.compile(r"[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:")
 
 
-def packages(args):
-    """Package-like words in a command's arguments, ignoring flags."""
-    words = (w.strip("\"'`,)") for w in args.split())
-    return [w for w in words if PACKAGE.fullmatch(w)]
+def packages(args, runner):
+    """What an install command, or a runner such as npx, would download."""
+    words, chosen = [], []
+    arguments = iter(args.split("`")[0].split())
+    for word in arguments:
+        if runner and word in ("-p", "--package"):
+            chosen.append(next(arguments, ""))
+        elif runner and word.startswith("--package="):
+            chosen.append(word.partition("=")[2])
+        elif not word.startswith("-") and not LOCAL_OR_REDIRECT.match(word):
+            words.append(word)
+    # Without -p, a runner takes one package followed by that program's own arguments.
+    return chosen or (words[:1] if runner else words)
 
 
 def is_runtime_fetch(line):
-    if any(p.search(line) for p in (FETCH_AND_RUN, SELF_UPDATE, UNLOCKED_INSTALL, JSON_RUNNER)):
+    if FETCH_AND_RUN.search(line) or UNLOCKED_INSTALL.search(line) or JSON_RUNNER.search(line):
         return True
-    # A runner takes one package followed by that program's own arguments.
-    named = [p for match in RUN_PACKAGE.finditer(line) for p in packages(match[1])[:1]]
-    named += [p for match in INSTALL_PACKAGE.finditer(line) for p in packages(match[1])]
-    return not all(EXACT_VERSION.search(p) for p in named)
+    line = ARGUMENT_LIST.sub(" ", line)
+    named = [p for match in RUN_PACKAGE.finditer(line) for p in packages(match[1], runner=True)]
+    named += [p for match in INSTALL_PACKAGE.finditer(line) for p in packages(match[1], runner=False)]
+    return bool(SELF_UPDATE.search(line)) or not all(EXACT_VERSION.search(p) for p in named)
 
 
 def has_hidden_unicode(line):
@@ -153,15 +170,19 @@ def excerpt(line):
     return visible(line[:EXCERPT_CHARS]) + ("..." if len(line) > EXCERPT_CHARS else "")
 
 
+FETCH_TOOL = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.I)
+
+
 def logical_lines(text):
-    """(line number, text) pairs, with backslash continuations joined onto their first line."""
+    """(line number, text) pairs, with continued shell commands joined onto their first line."""
     start, parts = 1, []
     for number, line in enumerate(text.split("\n"), 1):
         line = line.rstrip("\r")
         if not parts:
             start = number
-        if line.endswith("\\") and len(parts) < 20:
-            parts.append(line[:-1])
+        piped_download = line.endswith("|") and FETCH_TOOL.search(line)
+        if (line.endswith("\\") or piped_download) and len(parts) < 20:
+            parts.append(line.removesuffix("\\"))
             continue
         yield start, " ".join([*parts, line])
         parts = []
@@ -184,26 +205,46 @@ def is_described(rel):
 
 
 def markdown_checks(text):
-    """(check, line number, line) for shell and tool grants in a skill, agent or command file."""
+    """(check, line number, text) for shell and tool grants in a skill, agent or command file."""
+    grant = None
     for number, line in enumerate(frontmatter(text), 2):
-        if FRONTMATTER_GRANT.match(line):
-            yield "tool-grant", number, line.strip()
+        if grant and (not line or line[0] in " \t-"):  # nested under the key, so part of the grant
+            grant[2] += " " + line.strip()
+            continue
+        if grant:
+            yield tuple(grant)
+        grant = ["tool-grant", number, line.strip()] if FRONTMATTER_GRANT.match(line) else None
+    if grant:
+        yield tuple(grant)
+    in_fence = False
     for number, line in enumerate(text.split("\n"), 1):
-        if INLINE_SHELL.search(line):
+        if in_fence:
+            in_fence = not line.strip().startswith("```")
+        else:
+            in_fence = bool(SHELL_FENCE.match(line))
+            if not in_fence and not INLINE_SHELL.search(line):
+                continue
+        if in_fence or INLINE_SHELL.search(line):
             yield "inline-shell", number, line.strip()
 
 
 def git_special_files(root):
     """Symlinks and submodules recorded by git, which a core.symlinks=false checkout hides."""
-    # safe.bareRepository: the scanned tree could contain a fake bare repo with its own config.
-    command = ["git", "-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false"]
-    listing = subprocess.run([*command, "-C", root, "ls-files", "-s", "-z"], capture_output=True)
+    top = os.path.realpath(root)
+    while not os.path.exists(os.path.join(top, ".git")):
+        if top == os.path.dirname(top):
+            return {}  # not a git checkout
+        top = os.path.dirname(top)
+    # Run from the top: a subdirectory can be made to look like a bare repository with its own config.
+    prefix = os.path.relpath(os.path.realpath(root), top)
+    command = ["git", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-s", "-z", "--", prefix]
+    listing = subprocess.run(command, capture_output=True, check=True)
     special = {}
     for entry in os.fsdecode(listing.stdout).split("\0"):
-        info, _, rel = entry.partition("\t")
+        info, _, path = entry.partition("\t")
         reason = {"120000": "symlink", "160000": "submodule"}.get(info[:6])
         if reason:
-            special[rel] = (reason, info.split()[1])
+            special[os.path.relpath(path, prefix)] = (reason, info.split()[1])
     return special
 
 
@@ -219,6 +260,8 @@ def walk(root):
 def why_unreviewable(rel, data, text):
     if os.path.splitext(rel)[1].lower() in ARCHIVE_EXT:
         return "archive"
+    if data.startswith(b"version https://git-lfs.github.com/spec/"):
+        return "lfs-pointer"
     if b"\0" in data:
         return "binary"
     if len(data) > OVERSIZED_BYTES:
@@ -228,13 +271,30 @@ def why_unreviewable(rel, data, text):
     return None
 
 
+def host_names(line):
+    return {m[1].rsplit("@", 1)[-1].split(":")[0].rstrip(".,;").lower() for m in URL.finditer(line)}
+
+
 def inspect_text(text):
     """What the line checks and URL search find in one file, whatever its name."""
     hits, hosts = [], set()
+    previous, base64_lines = (0, "", True), 0
     for number, line in logical_lines(text):
-        hits += [(check, number, line.strip()) for check, hit in LINE_CHECKS.items() if hit(line)]
-        for match in URL.finditer(line):
-            hosts.add(match[1].rsplit("@", 1)[-1].split(":")[0].rstrip(".,;").lower())
+        found = [check for check, hit in LINE_CHECKS.items() if hit(line)]
+        hits += [(check, number, line.strip()) for check in found]
+        hosts |= host_names(line)
+
+        # Prose is often wrapped, so also look across each line break.
+        addressed = "addressed-to-agent" in found
+        if not addressed and not previous[2]:
+            joined = previous[1][-200:].strip() + " " + line[:200].lstrip(" \t>*#/-")
+            if ADDRESSED_TO_AGENT.search(joined):
+                hits.append(("addressed-to-agent", previous[0], joined))
+        previous = (number, line, addressed)
+
+        base64_lines = base64_lines + 1 if BASE64_LINE.fullmatch(line) else 0
+        if base64_lines == 3:
+            hits.append(("dynamic-code", number, line.strip()))
     return hits, hosts
 
 
@@ -256,26 +316,31 @@ def scan(root, inspected):
             continue
         with open(path, "rb") as f:
             data = f.read()
-        digest = digests[rel] = hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(data).hexdigest()
+        digests[rel] = (digest, os.stat(path).st_mode & 0o111)
         text = data.decode("utf-8", errors="replace").removeprefix("\ufeff")
         reason = why_unreviewable(rel, data, text)
         if reason:
             unreviewable[rel] = reason
-        if reason in ("archive", "binary"):
-            continue
+        # Binaries and archives are scanned too: a NUL byte or a file name does not stop a shell.
         if digest not in inspected:
-            inspected[digest] = inspect_text(text)
+            inspected[digest] = inspect_text(text[:OVERSIZED_BYTES])
         hits, names = inspected[digest]
+        if reason in ("archive", "binary"):  # random bytes often decode to invisible characters
+            hits = [hit for hit in hits if hit[0] != "hidden-unicode"]
         extension = os.path.splitext(rel)[1].lower()
         if extension == ".md":
             hits = [*hits, *markdown_checks(text)]
+        is_prose = extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
+        in_code = set() if is_prose else names
+        in_code = in_code.union(*(host_names(line) for check, _, line in hits if check == "inline-shell"))
         findings += [(check, rel, number, line) for check, number, line in hits]
         if is_described(rel) and (block := frontmatter(text)):
             described[rel] = "\n".join(block)
         for name in names:
             host = hosts.setdefault(name, {"files": set(), "in_code": False})
             host["files"].add(rel)
-            host["in_code"] |= extension in CODE_EXT
+            host["in_code"] |= name in in_code
     return {
         "findings": findings,
         "hosts": hosts,
@@ -318,7 +383,7 @@ def report(result):
     findings, count = [], Counter()
     for check, rel, number, line in result["findings"]:
         count[check, rel] += 1
-        if count[check, rel] <= MAX_PER_FILE:
+        if count[check, rel] <= MAX_PER_FILE or check in NEVER_CAPPED:
             findings.append({"check": check, "path": visible(rel), "line": number, "excerpt": excerpt(line)})
     totals = Counter(check for check, *_ in result["findings"])
     return {
@@ -331,7 +396,7 @@ def report(result):
         "omitted": [
             {"check": check, "path": visible(rel), "count": n - MAX_PER_FILE}
             for (check, rel), n in count.items()
-            if n > MAX_PER_FILE
+            if n > MAX_PER_FILE and check not in NEVER_CAPPED
         ],
         "unreviewable": [
             {"path": visible(rel), "reason": why} for rel, why in sorted(result["unreviewable"].items())

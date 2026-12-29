@@ -5,7 +5,7 @@
 # Prints the full SHA that was checked out.
 #
 # Symlinks are checked out as plain files, so nothing in the clone can point outside it.
-# Submodules and Git LFS objects are not downloaded; scan.py reports submodules.
+# Submodules and Git LFS objects are not downloaded; scan.py reports both.
 set -euo pipefail
 
 die() { echo "fetch.sh: $1" >&2; exit 2; }
@@ -18,6 +18,7 @@ case $commit in -*) die "not a commit: $commit" ;; esac
 [ ! -e "$dest" ] || die "already exists: $dest"
 
 export GIT_LFS_SKIP_SMUDGE=1 GIT_TERMINAL_PROMPT=0
+trap 'rm -rf -- "$dest"' ERR # only ever the directory created on the next line
 git init -q -- "$dest"
 git -C "$dest" config core.symlinks false
 git -C "$dest" config core.hooksPath /dev/null

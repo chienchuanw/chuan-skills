@@ -30,7 +30,8 @@ Run from the root of the marketplace repo (it has `.claude-plugin/marketplace.js
   With no `sha`, treat it as a new plugin that will replace the entry. An entry whose `source` is a
   local path is not third-party: stop and say so.
 - **`owner/repo` or URL** → new plugin. Accept only `https://` or `git@` URLs; expand `owner/repo` to
-  `https://github.com/owner/repo.git`. If the repo is already listed, say so and treat it as an upgrade.
+  `https://github.com/owner/repo.git`. If an entry already has the same repo **and** the same plugin path,
+  treat it as an upgrade of that entry. Another plugin from a listed repo is new and gets a full review.
 - **A name or description only** → ask for the repo. Do not guess: lookalike names are an attack.
 
 ## Step 2: Fetch without executing
@@ -44,7 +45,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/fetch.sh" "<url>" "$WORK/o
 ```
 
 If the pinned commit cannot be fetched, report that as a warning (history was rewritten) and do a full
-review. If both SHAs are equal, say the entry is up to date and stop.
+review. If both SHAs are equal, the entry is up to date: offer a full review of the pinned commit, which is
+also what a request to re-check means, and otherwise stop.
 
 For a GitHub repo, also check its state:
 
@@ -53,6 +55,10 @@ gh api "repos/<owner>/<repo>" --jq '{full_name, archived, created_at, pushed_at,
 ```
 
 A `full_name` that differs from the requested one means the repo moved to another owner.
+
+If fetching the new commit or running the scan fails or times out, vetting has failed: report that, and
+never give a PASS on partial results. (`claude plugin validate` exiting with 1 is a result, not a failure:
+it found manifest errors.) Delete the work directory whenever you stop.
 
 ## Step 3: Find the plugin root
 
@@ -63,6 +69,8 @@ Read `name` and `source` of each entry in the clone's `.claude-plugin/marketplac
   entry that points at the repo root would load nothing.
 - Several plugins → ask which one(s), and vet each separately.
 - A plugin whose own `source` is another repository → vet that repository instead.
+- An entry that declares its own components (`skills`, `commands`, `agents`, `hooks`, `mcpServers`, ...) →
+  note those fields. Our entry must repeat them, or users get only what the default folders hold.
 
 If an existing entry points at a directory where nothing loads, say so in the report: the listing as it
 stands is a BLOCK, and vetting continues on the correct root.
@@ -72,28 +80,40 @@ Without a `marketplace.json`, the root is the clone, or the path the user gave. 
 ## Step 4: Inventory
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" > "$WORK/scan.json"   # upgrade: add --base "$OLD_ROOT"
-claude plugin validate --json "$ROOT" > "$WORK/validate.json"
-jq '{success, provides, runs, hosts}' "$WORK/validate.json"
+python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" > "$WORK/scan.json"
+python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/vet-plugin/scripts/scan.py" "$ROOT" --base "$OLD_ROOT" > "$WORK/diff.json"   # upgrade only
+cp -R "$ROOT" "$WORK/check" && rm -f "$WORK/check/.claude-plugin/marketplace.json"
+claude plugin validate --json "$WORK/check" > "$WORK/validate.json"
+jq '{success, has_provides: has("provides"), provides, runs, hosts}' "$WORK/validate.json"
 ```
 
-`provides` lists exactly what Claude Code would load. If it is `null`, the plugin has no manifest: write
-`{"name": "vetting"}` to `$ROOT/.claude-plugin/plugin.json`, validate again, then delete that file so that
-neither the scan nor the reviewer takes it for upstream's. If the field is missing altogether, Claude Code is older than 2.1.326: ask the user
-to update and stop.
+A repo of thousands of files can take a minute to scan; give the command a timeout of 10 minutes.
+
+`provides` lists what Claude Code would load. Validate the copy in `$WORK/check`, never the clone, because
+the copy may need a manifest:
+
+- `has_provides` is false → Claude Code is older than 2.1.326. Ask the user to update, and stop.
+- The clone has no `.claude-plugin/plugin.json` → write one in the copy with `"name": "vetting"` plus any
+  component fields noted in Step 3, and validate again.
+- `provides` is `null` although upstream ships a `plugin.json` → its manifest is broken. That is a manifest
+  error, not a reason to replace the file.
+
+`provides` cannot see through symlinks, because the clone has them as plain text files holding the target
+path. For each `symlink` in `unreviewable` that sits at or above a component, read its target: inside the
+clone, the target is a loaded component too; outside the clone, that is a `critical` finding.
 
 Read `jq .summary "$WORK/scan.json"` before any detail, since large repos produce thousands of hits. For an
-upgrade, also read `jq .changed`.
+upgrade, start from `diff.json` instead: it holds only what is new, plus `changed`.
 
 | `scan.json` key | Meaning |
 |---|---|
 | `summary` | True totals per check and per unreviewable reason, and the hosts that code mentions |
 | `findings` | Lines worth a look, with `check`, `path`, `line`, `excerpt`. Not verdicts |
 | `omitted` | Hits beyond 20 for one check in one file |
-| `unreviewable` | Binary, archive, symlink, submodule, oversized, or lines too long for `Read` |
-| `hosts` | Every host in a URL; `in_code` is true when a code file mentions it |
+| `unreviewable` | Binary, archive, symlink, submodule, Git LFS pointer, oversized, or lines too long for `Read` |
+| `hosts` | Every host in a URL; `in_code` is true unless only prose mentions it |
 | `described` | Frontmatter of skills, agents and commands, with its size |
-| `changed` | Upgrade only: files added, modified, removed. All other keys then hold only what is new |
+| `changed` | `diff.json` only: files added, modified, removed |
 
 ## Step 5: Review
 
@@ -105,14 +125,15 @@ path per line, relative to `$ROOT`). Use `find`, not memory, to list what is ins
 3. The README, because its claims are what behaviour is compared with
 4. Code elsewhere in the clone that any of these run or build, such as a shared `packages/` directory
 
-Leave out files that are in no loaded component. For an upgrade, keep only added and modified files, plus
-the definition of any automatic component that calls a changed file.
+Leave out files that are in no loaded component. For an upgrade, keep all of item 1, even unchanged files,
+because a one-line change can start running a script that was dormant before. From items 2 to 4 keep added
+and modified files, and unchanged files that a changed file newly refers to.
 
 Dispatch the `skill-optimize:plugin-reviewer` agent with: `$ROOT`, the plugin's stated purpose, the
-list in that order (paths relative to `$ROOT`), and the path to `scan.json`. For an upgrade, add the old clone's path and ask what
-the change does. Above roughly 60 files, split the list across up to 4 agents in one message and give
-item 1 to every one of them. If the list is still too long, keep the order and let the rest be reported
-as not reviewed.
+list in that order (paths relative to `$ROOT`), and the path to `scan.json`. For an upgrade, add
+`$OLD_ROOT` and `diff.json`, and ask what the change does. Above roughly 60 files, split the list across up
+to 4 agents in one message and give item 1 to every one of them. If the list is still too long, keep the
+order and let the rest be reported as not reviewed.
 
 If that agent type is unavailable, stop and ask the user to update and reload the `skill-optimize` plugin.
 Do not substitute an agent that has a shell.
@@ -121,8 +142,11 @@ Then save every path from the agents' `reviewed` lists to `$WORK/reviewed.txt` a
 prints is **not reviewed**, whatever the agents say:
 
 ```bash
-comm -23 <(sort -u "$WORK/must.txt") <(sort -u "$WORK/reviewed.txt")
+jq -r '.unreviewable[] | select(.reason | IN("oversized", "long-lines") | not) | .path' "$WORK/scan.json" > "$WORK/unreadable.txt"
+comm -23 <(sort -u "$WORK/must.txt") <(sort -u "$WORK/reviewed.txt" | grep -vxFf "$WORK/unreadable.txt")
 ```
+
+An `oversized` or `long-lines` file counts as reviewed only if the agent says it paged through all of it.
 
 Code that a loaded component runs but nobody read is a must-review file not reviewed, even when it was too
 large to put on the list. Name its directory in the report.
@@ -149,7 +173,7 @@ The first row that matches decides. Do not soften it because the author is well 
 | Verdict | When |
 |---|---|
 | **BLOCK** | A `critical` finding you confirmed by its evidence, manifest errors, or nothing loads |
-| **REVIEW** | Anything runs automatically; any `warning`; code fetched at run time; trigger overlap; archived or moved repo; hidden Unicode in a loaded file; or any must-review file not reviewed |
+| **REVIEW** | Anything runs automatically; any `warning`; code fetched at run time; trigger overlap; archived or moved repo; hidden Unicode in a loaded file; a symlink, submodule or Git LFS pointer in a loaded component; or any must-review file not reviewed |
 | **PASS** | None of the above |
 
 To confirm a `critical` finding, look at the `scan.json` excerpt or print just the cited lines with
@@ -189,7 +213,8 @@ Follow the user's branch and PR rules before editing. Write the full 40-characte
 }
 ```
 
-For a subdirectory: `{ "source": "git-subdir", "url": "...", "path": "plugins/foo", "sha": "..." }`.
+For a subdirectory: `{ "source": "git-subdir", "url": "...", "path": "plugins/foo", "sha": "..." }`. If Step 3
+noted component fields, repeat them in the entry with `"strict": false`.
 
 Write the description yourself; do not paste the upstream one. Keep the entry's name equal to the
 plugin's own `name`. For a new plugin, update the plugin tables in `README.md` and `CLAUDE.md`. Then run

@@ -71,6 +71,7 @@ class Fetch(unittest.TestCase):
 
     def test_unknown_commit_fails(self):
         self.assertNotEqual(self.fetch(URL, self.dest, "1" * 40).returncode, 0)
+        self.assertFalse(os.path.exists(self.dest), "a failed fetch must not block a retry")
 
     def test_refuses_other_transports_and_options(self):
         for url in ("ext::sh -c id", f"file://{self.repo}", "http://github.com/a/b", "--upload-pack=id", self.repo):
