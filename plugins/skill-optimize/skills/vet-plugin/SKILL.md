@@ -142,13 +142,14 @@ upgrade, start from `diff.json` instead: it holds only what is new, plus `change
 ## Step 5: Review
 
 Build the **must-review list** from file names, without opening files, and save it to `$WORK/must.txt` (one
-path per line, relative to `$ROOT`). List directories with `find`, not from memory. Write single files to
-`$WORK/must-single.txt` with the Write tool, spelled as `find` prints them and starting with everything that
-runs by itself. Then join the two. Keep the `./`, or a directory called `-delete` becomes an option:
+path per line, relative to `$ROOT`). List directories with `find`, not from memory. Write single files with the
+Write tool, spelled as `find` prints them: those of item 1 below to `$WORK/must-first.txt`, the others to
+`$WORK/must-rest.txt`. Then join the parts with `awk 1`, because `cat` would merge two paths into one where a file
+does not end in a newline. Keep the `./`, or a directory called `-delete` becomes an option:
 
 ```bash
 (cd "$ROOT" && find ./skills/foo ./skills/bar -type f) > "$WORK/must-dirs.txt"   # the directories of loaded components
-cat "$WORK/must-single.txt" "$WORK/must-dirs.txt" > "$WORK/must.txt" && wc -l "$WORK/must.txt"
+awk 1 "$WORK/must-first.txt" "$WORK/must-dirs.txt" "$WORK/must-rest.txt" > "$WORK/must.txt" && wc -l "$WORK/must.txt"
 ```
 
 If the root itself is a component, or a directory name is not plain enough to type, use

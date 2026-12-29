@@ -33,7 +33,7 @@ LONG_LINE_CHARS = 2000  # the Read tool cuts lines here, so a reviewer cannot se
 FRONTMATTER_CHARS = 1500
 MAX_PER_FILE = 20  # findings of one check in one file; the rest are counted in "omitted"
 RUN_FROM_MARKDOWN = {"inline-shell", "tool-grant"}
-NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"} | RUN_FROM_MARKDOWN  # or decoys could hide the real one
+NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode", "inline-shell"}  # or decoys could hide the real one
 SHELL_IN_NAME = re.compile(r"[$<>]\(|[`;|]|&&")  # runs a command when the name is pasted into a shell
 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
@@ -236,7 +236,7 @@ def frontmatter(text):
     block = FRONTMATTER.match(text)
     if not block or not block[1].strip():
         return []
-    return textwrap.dedent(re.sub(r"\r\n?", "\n", block[1])).rstrip().split("\n")
+    return textwrap.dedent(re.sub(r"\r\n?", "\n", block[1][:OVERSIZED_BYTES])).rstrip().split("\n")
 
 
 def located(pattern, text):
