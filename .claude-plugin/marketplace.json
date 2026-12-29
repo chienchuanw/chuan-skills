@@ -79,14 +79,6 @@
       }
     },
     {
-      "name": "graphify",
-      "description": "Converts code, docs, PDFs, and images into queryable knowledge graphs with visualization and export",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/safishamsi/graphify.git"
-      }
-    },
-    {
       "name": "mempalace",
       "description": "Mine projects and conversations into a searchable memory palace with semantic search and wing/room organization",
       "source": {

@@ -48,7 +48,6 @@ Local plugins are organized into **domain bundles** — each plugin groups the s
 | gma2           | local    | connect, presets, setlist, cuelist, design, bpm | grandMA2 lighting console (drives the gma2 MCP over Telnet): connect (register the MCP + verify the desk), presets (Gobo/Color/Beam/Focus palettes resolved per fixture type from XML), setlist (per-song macro/sequence/page/executor + artist-coloured master cuelist from a rundown), cuelist (import a song's section CSV as labelled empty cues), design (professional concert LD — design each song's looks from audio energy, section map and MVR geometry, then program them into the cues), bpm (detect tempos and write them into the song macros) |
 | skill-creator  | external | — | Create, test, evaluate, and iteratively improve Claude Code skills |
 | superpowers    | external | — | Advanced skills for brainstorming, planning, debugging, TDD, code review, parallel agents |
-| graphify       | external | — | Converts code, docs, PDFs, and images into queryable knowledge graphs |
 | mempalace      | external | — | Mine projects and conversations into a searchable memory palace |
 | mattpocock-skills | external | — | Reference: Matt Pocock's engineering skills (diagnose, grill-me, handoff, to-prd, …) |
 | find-skills    | external | — | Reference: discover and install agent skills (Vercel Labs) |
