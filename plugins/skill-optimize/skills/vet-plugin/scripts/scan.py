@@ -34,8 +34,7 @@ FRONTMATTER_CHARS = 1500
 MAX_PER_FILE = 20  # findings of one check in one file; the rest are counted in "omitted"
 RUN_FROM_MARKDOWN = {"inline-shell", "tool-grant"}
 NEVER_CAPPED = {"addressed-to-agent", "hidden-unicode"} | RUN_FROM_MARKDOWN  # or decoys could hide the real one
-SHELL_IN_NAME = re.compile(r"\$\(|[`;|]")  # runs a command when the name is pasted into a shell
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+SHELL_IN_NAME = re.compile(r"[$<>]\(|[`;|]|&&")  # runs a command when the name is pasted into a shell
 
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://([^\s\"'`<>()\[\]{}\\/?#]{1,300})", re.I)
 
@@ -139,7 +138,7 @@ FRONTMATTER = re.compile(r"---[^\S\n]*\n(.*?)---", re.S)  # Claude Code stops at
 GRANT_KEY = (
     r"\s{0,99}(?:[\"']?(?:allowed-tools|hooks|mcpServers|permissionMode)[\"']?\s{0,9}:"
     r"|\"[^\"]{0,99}\\[^\"]{0,99}\"\s{0,9}:"  # a key written with escapes
-    r"|\?\s|[!&]\S{1,99}\s)"  # YAML's explicit, tagged and anchored keys, which nobody needs here
+    r"|\?(?:\s|$)|<<\s{0,9}:|[!&*]\S{1,99}(?:\s|$))"  # rare YAML: explicit, merged, tagged, anchored, alias keys
 )
 FRONTMATTER_GRANT = re.compile("^" + GRANT_KEY)
 FLOW_GRANT = re.compile("(?:^|[{,])" + GRANT_KEY)  # for frontmatter written as {key: value}
@@ -265,15 +264,17 @@ def markdown_checks(text):
     block = frontmatter(text)
     is_grant = FLOW_GRANT if any(line.lstrip().startswith("{") for line in block) else FRONTMATTER_GRANT
     for number, line in enumerate(block, 2):
-        if grant and (not line or line[0] in " \t-#"):  # nested under the key, so part of the grant
-            grant[1] += " " + line.strip()
+        if grant and (not line or line[0] in " \t-#:"):  # nested under the key, so part of the grant
+            grant[1].append(line.strip())
             continue
         if grant:
             grants.append(grant)
-        grant = [number, line.strip()] if is_grant.search(line) else None
-    for number, line in [*grants, grant] if grant else grants:
+        grant = [number, [line.strip()]] if is_grant.search(line) else None
+    for number, parts in [*grants, grant] if grant else grants:
+        line = " ".join(parts)
         broadest = ANY_SHELL.search(line)
         yield "tool-grant", number, line, broadest.start() if broadest else max(0, line.find("Bash"))
+    text = text[:OVERSIZED_BYTES]
     lines = text.split("\n")
     shown = [line.strip() for line in lines]
     indents = [len(line) - len(line.lstrip()) for line in lines]
@@ -281,11 +282,12 @@ def markdown_checks(text):
         last = (0, 0)
         for number, at, command in located(pattern, text):
             at = max(0, at - indents[number - 1])
-            if number != last[0] or at - last[1] > EXCERPT_CHARS // 2:  # else the last excerpt shows it
+            if number != last[0] or at + len(command) > last[1] + EXCERPT_CHARS - 40:  # past the last excerpt
                 last = (number, at)
                 yield "inline-shell", number, shown[number - 1], at
             for more in range(1, command.removesuffix("```").rstrip().count("\n") + 1):
-                yield "inline-shell", number + more, shown[number + more - 1], 0
+                if shown[number + more - 1]:
+                    yield "inline-shell", number + more, shown[number + more - 1], 0
 
 def json_strings(text):
     """(line number, decoded string) for each string in a valid JSON text."""
@@ -455,7 +457,7 @@ def scan(root, inspected):
         if reason in ("archive", "binary"):  # random bytes often decode to invisible characters
             hits = [hit for hit in hits if hit[0] != "hidden-unicode"]
         if extension == ".md":
-            hits = [*hits, *markdown_checks(text[:OVERSIZED_BYTES])]
+            hits = [*hits, *markdown_checks(text)]
         is_prose = not text.startswith("#!") and (
             extension in PROSE_EXT or PROSE_NAME.fullmatch(os.path.basename(rel))
         )
@@ -471,8 +473,8 @@ def scan(root, inspected):
     for rel in digests:
         if match := SHELL_IN_NAME.search(rel):
             findings.append(("shell-in-name", rel, 0, rel, match.start()))
-        if CONTROL.search(rel):  # a list with one path per line cannot hold it
-            unreviewable[rel] = "control-in-name"
+        if "\n" in rel:  # a list with one path per line cannot hold it
+            unreviewable.setdefault(rel, "line-break-in-name")
     return {
         "findings": findings,
         "hosts": hosts,

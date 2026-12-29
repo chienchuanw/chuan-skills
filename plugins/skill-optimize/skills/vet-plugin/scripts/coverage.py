@@ -38,7 +38,7 @@ def main():
     unreadable = {entry["path"] for entry in unreviewable if entry["reason"] not in PAGEABLE}
     ambiguous = {path for path, names in must.items() if names > 1}  # two files shown the same way
     # A line break splits a name into other names, so such a file is reported wherever it is.
-    unlistable = {entry["path"] for entry in unreviewable if entry["reason"] == "control-in-name"}
+    unlistable = {entry["path"] for entry in unreviewable if "<U+000A>" in entry["path"]}
     for path in sorted(unlistable | must.keys() - (reviewed - unreadable - ambiguous)):
         print(path)
 
